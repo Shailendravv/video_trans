@@ -1,0 +1,12 @@
+# Link-to-Transcript Pipeline settings. Edit freely; no code changes needed.
+
+whisper_model: small        # tiny | base | small | medium | large
+language: hi                # hi | en | auto
+hinglish_prompt: "Yeh baat Hinglish mein ho rahi hai, Hindi aur English words mix hain."
+outputs: [txt, roman, srt, metadata]
+keep_video: true
+keep_audio: false
+cookies_from_browser: none  # none | chrome | edge | firefox (for Instagram login walls)
+update_ytdlp_on_run: true
+output_dir: output          # relative to project folder, or an absolute path
+models_dir: models          # where Whisper models are downloaded (relative or absolute)

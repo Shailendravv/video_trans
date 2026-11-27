@@ -1,0 +1,50 @@
+# --- Python environment (rebuilt by setup.bat, can't be moved or shared) ---
+.venv/
+venv/
+env/
+
+# --- Python cache / build files ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# --- Whisper models (large: small.pt is 461 MB; re-downloaded by setup.bat) ---
+models/
+*.pt
+
+# --- Pipeline results: downloaded videos, audio, transcripts ---
+output/
+
+# --- Logs ---
+logs/
+*.log
+
+# --- Media files anywhere in the project ---
+*.mp4
+*.mkv
+*.webm
+*.wav
+*.mp3
+*.m4a
+*.part
+*.ytdl
+
+# --- Secrets / browser cookies (used for Instagram login walls) ---
+cookies.txt
+*.cookies
+.env
+
+# --- Personal link list (may contain private links) ---
+links.txt
+
+# --- Design notes (HANDOFF.md, PLAN.md) kept local ---
+docs/
+
+# --- Editor / OS files ---
+.vscode/
+.idea/
+.claude/settings.local.json
+Thumbs.db
+desktop.ini
+.DS_Store
