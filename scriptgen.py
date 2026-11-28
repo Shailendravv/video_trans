@@ -24,6 +24,7 @@ from pathlib import Path
 log = logging.getLogger("pipeline")
 
 PLACEHOLDER = "{{TRANSCRIPT}}"
+VAR_RE = re.compile(r"\{\{([A-Z_]+)\}\}")
 VERSION_RE = re.compile(r"^v(\d+)\.txt$")
 
 
@@ -34,16 +35,23 @@ class Prompt:
         self.version = version
         self.path = path
         self.text = path.read_text(encoding="utf-8")
-        if PLACEHOLDER not in self.text:
-            raise SystemExit(f"Prompt {path} has no {PLACEHOLDER} placeholder.")
+        self.variables = sorted(set(VAR_RE.findall(self.text)))
+        if not self.variables:
+            raise SystemExit(f"Prompt {path} has no {{{{NAME}}}} placeholder (for example {PLACEHOLDER}).")
         self.sha256 = hashlib.sha256(self.text.encode("utf-8")).hexdigest()
 
     @property
     def tag(self) -> str:
         return f"{self.name}_{self.version}"
 
-    def render(self, transcript: str) -> str:
-        return self.text.replace(PLACEHOLDER, transcript.strip())
+    def render(self, transcript: str | None = None, **variables: str) -> str:
+        """Fill {{TRANSCRIPT}} (positional, for v1-v4) and any other {{NAME}} placeholders."""
+        if transcript is not None:
+            variables["TRANSCRIPT"] = transcript
+        missing = [v for v in self.variables if v not in variables]
+        if missing:
+            raise RuntimeError(f"Prompt {self.path.name} needs values for: {', '.join(missing)}")
+        return VAR_RE.sub(lambda m: str(variables.get(m.group(1), m.group(0))).strip(), self.text)
 
 
 def list_versions(prompts_dir: Path, name: str) -> list[str]:
@@ -176,11 +184,16 @@ class LlamaServer:
         self.ready = False
 
     def chat(self, prompt: str) -> dict:
+        return self.complete([{"role": "user", "content": prompt}])
+
+    def complete(self, messages: list[dict], **extra) -> dict:
+        """POST a chat request. `extra` overrides body fields (temperature, max_tokens, ...)."""
         self.start()
         body = {
-            "messages": [{"role": "user", "content": prompt}],
+            "messages": messages,
             "temperature": float(self.llm.get("temperature", 0.7)),
             "max_tokens": int(self.llm.get("max_tokens", 6000)),
+            **extra,
         }
         req = urllib.request.Request(
             f"{self.base}/v1/chat/completions",
@@ -199,10 +212,43 @@ class LlamaServer:
 THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
 
 
+def _ask_local(server: LlamaServer, rendered: str) -> dict:
+    """The local llama.cpp model, with thinking; if thinking uses every token, once more without it."""
+    resp = server.chat(rendered)
+    choice = resp["choices"][0]
+    content = THINK_RE.sub("", choice["message"].get("content") or "").strip()
+    thinking = True
+    if not content and choice.get("finish_reason") == "length":
+        # Small models can spend every token "thinking" on long prompts. Ask again for a direct answer.
+        log.warning("  The model used all %s tokens thinking and wrote nothing; retrying without thinking ...",
+                    server.llm.get("max_tokens"))
+        resp = server.complete([{"role": "user", "content": rendered}],
+                               chat_template_kwargs={"enable_thinking": False})
+        choice = resp["choices"][0]
+        content = THINK_RE.sub("", choice["message"].get("content") or "").strip()
+        thinking = False
+    return {"content": content, "finish_reason": choice.get("finish_reason"), "usage": resp.get("usage") or {},
+            "backend": "local", "model": Path(server.llm["model"]).name, "thinking": thinking,
+            "temperature": server.llm.get("temperature", 0.7), "max_tokens": server.llm.get("max_tokens", 6000)}
+
+
+def _ask_client(client, rendered: str, max_tokens: int | None) -> dict:
+    """A cloud client from llm.py (Groq). Raises llm.LLMError when it can't answer."""
+    res = client.chat([{"role": "user", "content": rendered}], json_mode=False, max_tokens=max_tokens)
+    return {"content": res.text, "finish_reason": res.finish_reason, "usage": res.usage, "backend": res.backend,
+            "model": res.model, "thinking": False, "temperature": client.cfg.get("temperature"),
+            "max_tokens": max_tokens or client.cfg.get("max_tokens")}
+
+
 def generate_script(folder: Path, prompt: Prompt, server: LlamaServer, source_name: str,
-                    force: bool = False) -> str:
-    """Write <folder>/<prompt>_<version>.txt from the folder's transcript.
-    Returns 'done' or 'skipped'. Raises on failure."""
+                    force: bool = False, variables: dict | None = None,
+                    cloud=None, cloud_max_tokens: int | None = None) -> str:
+    """Write <folder>/<prompt>_<version>.txt from the folder's transcript (or brief).
+    `variables` fills extra {{NAME}} placeholders. With `cloud` (an llm.GroqClient) the script is written
+    there first and the local server is only the fallback. Returns 'done' or 'skipped'. Raises on failure."""
+    import llm   # local import: llm.py imports nothing from here, but keep scriptgen usable on its own
+    variables = {k: str(v) for k, v in (variables or {}).items()}
+    requested = cloud.backend if cloud is not None else "local"
     source = folder / source_name
     if not source.is_file():
         raise RuntimeError(f"No {source_name} in {folder}")
@@ -221,38 +267,62 @@ def generate_script(folder: Path, prompt: Prompt, server: LlamaServer, source_na
                         "Tip: save prompt changes as a new version file instead.", out_txt.name, prompt.path.name)
         elif old.get("source_sha256", source_sha) != source_sha:
             log.info("  %s changed since %s was made. Regenerating.", source_name, out_txt.name)
+        elif old.get("variables", {}) != variables:
+            log.info("  Prompt settings (%s) changed since %s was made. Regenerating.",
+                     ", ".join(sorted(variables)), out_txt.name)
+        elif old.get("requested_backend", "local") != requested:
+            log.info("  %s was written by the %s model; regenerating with %s as configured.",
+                     out_txt.name, old.get("backend", "local"), requested)
         else:
             log.info("  Skipped: %s already exists", out_txt.name)
             return "skipped"
     log.info("  Generating %s with prompt %s/%s ...", out_txt.name, prompt.name, prompt.version)
     started = time.monotonic()
-    resp = server.chat(prompt.render(transcript))
-    choice = resp["choices"][0]
-    content = THINK_RE.sub("", choice["message"].get("content") or "").strip()
+    rendered = prompt.render(transcript, **variables)
+    r = None
+    if cloud is not None:
+        ok, why = cloud.available([{"role": "user", "content": rendered}])
+        if not ok:
+            log.info("  Skipping %s for the script: %s. Using the local model.", cloud.backend, why)
+        else:
+            try:
+                r = _ask_client(cloud, rendered, cloud_max_tokens)
+                if r["finish_reason"] == "length":
+                    log.warning("  %s hit its token limit; the script may be cut off (groq.script_max_tokens).", cloud.backend)
+            except llm.LLMError as e:
+                log.warning("  %s could not write the script (%s). Using the local model.", cloud.backend, e)
+    if r is None:
+        r = _ask_local(server, rendered)
+    content = r["content"]
     if not content:
-        raise RuntimeError(f"Model returned no text (finish_reason={choice.get('finish_reason')}). "
+        raise RuntimeError(f"Model returned no text (finish_reason={r['finish_reason']}). "
                            f"Try raising llm.max_tokens / llm.context in config.yaml.")
-    if choice.get("finish_reason") == "length":
+    if r["finish_reason"] == "length" and r["backend"] == "local":
         log.warning("  Output hit the token limit and may be cut off. Raise llm.max_tokens / llm.context.")
 
     out_txt.write_text(content + "\n", encoding="utf-8")
-    usage = resp.get("usage") or {}
+    usage = r["usage"]
+    thinking = r["thinking"]
     meta = {
         "prompt_name": prompt.name,
         "prompt_version": prompt.version,
         "prompt_file": f"prompts/{prompt.name}/{prompt.path.name}",
         "prompt_sha256": prompt.sha256,
+        "variables": variables,
         "source_file": source_name,
         "source_sha256": source_sha,
-        "model": Path(server.llm["model"]).name,
-        "temperature": server.llm.get("temperature", 0.7),
-        "max_tokens": server.llm.get("max_tokens", 6000),
-        "finish_reason": choice.get("finish_reason"),
+        "requested_backend": requested,
+        "backend": r["backend"],
+        "model": r["model"],
+        "temperature": r["temperature"],
+        "max_tokens": r["max_tokens"],
+        "finish_reason": r["finish_reason"],
+        "thinking": thinking,
         "prompt_tokens": usage.get("prompt_tokens"),
         "completion_tokens": usage.get("completion_tokens"),
         "seconds": round(time.monotonic() - started, 1),
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     out_meta.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
-    log.info("  Done: %s (%s tokens, %.0fs)", out_txt, usage.get("completion_tokens"), meta["seconds"])
+    log.info("  Done: %s (%s, %s tokens, %.0fs)", out_txt, r["backend"], usage.get("completion_tokens"), meta["seconds"])
     return "done"

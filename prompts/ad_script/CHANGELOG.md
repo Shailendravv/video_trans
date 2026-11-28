@@ -14,6 +14,24 @@ Rules:
 - Each output's `ad_script_vN.json` stores the prompt's SHA-256. If a version
   file is edited anyway, the pipeline notices and regenerates with a warning.
 
+## v6 — 2026-11-28
+
+Fixes from the machine-rental reel (facebook_1111097811524462). v5's hook example was about a
+restaurant, and a small model copied it into a machine-rental video. Now: no topic examples at all;
+cover every problem and every step of the raw content in order, instead of 2-3 problems and 2-4 features;
+the hook uses the reel's strongest fact; misheard technical words are corrected ("ऑटो पी" = OTP,
+"डशबोड" = dashboard, "आर मेतर" = hour meter); the facts rule comes from config (`{{FACTS_RULE}}`:
+`video.reuse_source_facts` true = the user's own reel, keep its real numbers).
+
+## v5 — 2026-11-28
+
+Topic-agnostic, for dynamic videos (autopilot.py). The raw content can be a reel transcript or
+just a typed topic. The ad always promotes PehlaClick (software company: Mobile App, Web & SaaS,
+AI Automation) building the solution for the viewer; handle and CTA keyword come from config
+(`{{HANDLE}}`, `{{CTA_KEYWORD}}`). Never reuses brand or person names from the source ("similar,
+not the same"). Output trimmed to what the scene planner needs (voiceover per scene, on-screen
+ideas, caption, missing info) to save tokens. v4 stays for the clinic reel (`--prompt-version v4`).
+
 ## v4 — 2026-11-28
 
 Make every line make sense. v1's hook ("aaj ka khazana, kal ki paarchi par

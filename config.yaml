@@ -43,3 +43,47 @@ voice:
   elevenlabs_voice_id: ""   # needed only for provider: elevenlabs (key goes in .env as ELEVENLABS_API_KEY)
   elevenlabs_model: eleven_v4_turbo
   pad_seconds: 0.4          # pause after each line
+  qa: true                  # Whisper reads each Jugnu clip back; a garbled take is regenerated
+  qa_model: small           # Whisper model for the check (models/small.pt)
+  qa_threshold: 0.70        # 0-1 match, best of 3 Whisper read-backs (good clips 0.76-0.96, a garbled one 0.64)
+  qa_retries: 3             # extra takes per failing line; the best take is kept
+  qa_fallback: none         # none | edge (Microsoft voice for a line that never passes)
+
+# --- Dynamic videos: link or topic -> branded reel (autopilot.py / run.bat) ---
+video:
+  composition: PehlaDynamic
+  review: false             # true = pause after the scene plan so you can edit video_plan.json
+  script_prompt: ad_script
+  script_version: v6        # topic-agnostic ad script prompt (v4 = clinic reel)
+  script_backend: groq      # groq (local model as fallback) | local. Groq writes better Hinglish and keeps facts
+  reuse_source_facts: true  # true = your own reel: keep its real numbers/facts; false = someone else's reel: new numbers
+  cta_keyword: DHINDORA     # DM keyword in the CTA scene and voice line
+  handle: "@pehlaclick"
+  services: "Mobile App · Web & SaaS · AI Automation"
+  slogan: "Business ka dhindora, online!"
+  banned_terms: ["Engineer Code Wala", "engineercodewala"]   # old brand names a remake must not use
+  output_name: video_pehlaclick.mp4
+  keep_render_audio: false  # true = leave the job's clips in video/public/jobs/ after rendering
+
+planner:                    # ad script -> video_plan.json (scene templates, on-screen text, voice lines)
+  backend: groq             # groq | local
+  fallback: local           # local | none (used when groq is unavailable, over budget or fails)
+  prompt: scene_plan        # folder inside prompts/
+  prompt_version: latest
+  repair_rounds: 3          # times a backend may fix its own validation errors
+  local_thinking: false     # false = the local model answers directly (thinking can fill its whole context)
+  local_max_tokens: 6000
+  min_scenes: 7
+  max_scenes: 12
+  min_words: 120            # all voice lines together; fewer = the plan dropped points (ideal 150-230)
+
+groq:                       # GROQ_API_KEY goes in .env
+  model: qwen/qwen3.8-27b
+  temperature: 0.5
+  max_tokens: 4000          # scene-plan answer; thinking is turned off
+  script_max_tokens: 5000   # ad-script answer (longer than a plan)
+  timeout: 120
+  reasoning_effort: none    # thinking tokens count toward the daily limit
+  daily_token_budget: 190000   # free plan: 200,000 tokens/day; leaves headroom
+  daily_request_budget: 950    # free plan: 1,000 requests/day
+  max_wait_seconds: 90      # per-minute limits reset within 60 s: wait them out (a daily limit switches to the local model)

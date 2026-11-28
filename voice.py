@@ -1,31 +1,41 @@
 """Voiceover stage for the Remotion video.
 
-Reads video/voiceover.json, makes one audio clip per scene with the provider set in
-config.yaml (voice: section), measures each clip, and writes video/src/timing.json
-so every scene in the video lasts as long as its voice line.
+Reads a voiceover JSON, makes one audio clip per scene with the provider set in config.yaml
+(voice: section), measures each clip, and writes a timing JSON so every scene in the video
+lasts as long as its voice line.
 
-Usage:  python voice.py            -> clinic video (voiceover.json)
-        python voice.py pehla      -> PehlaClick video (voiceover_pehla.json)
-        python voice.py clinic_pehla system cta  -> redo only those scenes, keep the rest
+Usage:  python voice.py            -> clinic video (video/voiceover.json)
+        python voice.py pehla      -> PehlaClick video (video/voiceover_pehla.json)
+        python voice.py clinic_pehla system cta   -> redo only those scenes, keep the rest
+        python voice.py --job output/<job> [scene ids]  -> a dynamic job folder (autopilot.py):
+                                       voiceover.json -> audio/*.mp3, timing.json, voice_qa.json
 
 Providers:
   jugnu       local open model (Jugnu Pocket TTS, Hindi/English/Hinglish). Clones the voice in
               voice.jugnu_reference (5-15 s clean WAV of a voice you have consent to use).
   edge        free Microsoft neural voices (hi-IN-MadhurNeural / hi-IN-SwaraNeural). Needs internet.
   elevenlabs  paid, best quality. Needs ELEVENLABS_API_KEY in the environment or in .env.
-  none        no voice; scenes use the 'seconds' values from voiceover.json.
+  none        no voice; scenes use the 'seconds' values from the voiceover JSON.
+
+Voice QA (voice.qa: true, Jugnu only): Whisper reads each clip back and the text is compared
+with the script line (consonant outline, so Hindi/English spelling differences don't count).
+A clip below voice.qa_threshold is regenerated up to voice.qa_retries times and the best take
+is kept. Results go to voice_qa.json next to the timing file.
 """
 from __future__ import annotations
 
 import asyncio
+import difflib
 import json
-import os
+import re
 import subprocess
 import sys
 import urllib.request
 from pathlib import Path
 
 import yaml
+
+from llm import env_key
 
 ROOT = Path(__file__).resolve().parent
 VIDEO = ROOT / "video"
@@ -41,25 +51,21 @@ DEFAULTS = {
     "jugnu_reference": "voices/my_voice.wav",
     "jugnu_temperature": None,
     "jugnu_speed": 1.0,             # 1.15 = 15% faster, pitch unchanged
-    "pad_seconds": 0.6,      # silence after each line before the next scene
+    "pad_seconds": 0.6,             # silence after each line before the next scene
     "min_seconds": 3.0,
+    "qa": False,                    # Whisper read-back check (Jugnu only)
+    "qa_model": "small",
+    "qa_threshold": 0.70,           # best of 3 read-backs: good clips 0.76-0.96, garbled 0.64 (33 clips, 2026-11-28)
+    "qa_retries": 3,
+    "qa_fallback": "none",          # none | edge: use the Microsoft voice for a line that never passes
 }
 
 
 def load_cfg() -> dict:
     cfg = yaml.safe_load((ROOT / "config.yaml").read_text(encoding="utf-8")) or {}
-    return {**DEFAULTS, **(cfg.get("voice") or {})}
-
-
-def env_key(name: str) -> str:
-    if os.environ.get(name):
-        return os.environ[name]
-    env = ROOT / ".env"
-    if env.exists():
-        for line in env.read_text(encoding="utf-8").splitlines():
-            if line.strip().startswith(name + "="):
-                return line.split("=", 1)[1].strip().strip('"')
-    return ""
+    out = {**DEFAULTS, **(cfg.get("voice") or {})}
+    out["_models_dir"] = str(cfg.get("models_dir") or "models")
+    return out
 
 
 def duration(path: Path) -> float:
@@ -113,43 +119,152 @@ class JugnuVoice:
         wav.unlink()
 
 
-def main() -> None:
-    cfg = load_cfg()
-    provider = cfg["provider"]
-    name = sys.argv[1] if len(sys.argv) > 1 else ""
-    only = set(sys.argv[2:])
-    suffix = f"_{name}" if name else ""
-    scenes = json.loads((VIDEO / f"voiceover{suffix}.json").read_text(encoding="utf-8"))["scenes"]
-    timing_file = VIDEO / "src" / f"timing{suffix}.json"
-    audio_dir = AUDIO_DIR / name if name else AUDIO_DIR
+# --------------------------------------------------------------------------- QA
+QA_LEAD_SECONDS = (0.0, 0.6, 1.0)   # silence before a clip, one Whisper read-back each, until one passes
+FOREIGN_RE = re.compile(r"[^ऀ-ॿ -~‘-”।॥…₹]")
 
+
+def skeleton(text: str) -> str:
+    """Consonant outline of Hinglish text in either script, so "deadline" and "धेलायन" look alike."""
+    from indic_transliteration import sanscript
+    from indic_transliteration.sanscript import transliterate
+    s = transliterate(text, sanscript.DEVANAGARI, sanscript.ITRANS).lower()
+    s = re.sub(r"[^a-z]+", "", s)
+    for a, b in (("ph", "f"), ("sh", "s"), ("ch", "c"), ("w", "v"), ("z", "j"), ("q", "k"), ("x", "ks"), ("ck", "k")):
+        s = s.replace(a, b)
+    s = re.sub(r"([bcdgjkpt])h", r"\1", s)
+    s = re.sub(r"[aeiou]", "", s)
+    return re.sub(r"(.)\1+", r"\1", s)
+
+
+def similarity(said: str, heard: str) -> float:
+    score = difflib.SequenceMatcher(None, skeleton(said), skeleton(heard)).ratio()
+    if len(FOREIGN_RE.findall(heard)) > 2:     # Whisper writes junk characters for garbled audio
+        score = min(score, 0.5)
+    return round(score, 3)
+
+
+class WhisperQA:
+    def __init__(self, cfg: dict):
+        import torch
+        import whisper
+        models = Path(cfg["_models_dir"])
+        models = models if models.is_absolute() else ROOT / models
+        self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        print(f"  loading Whisper '{cfg['qa_model']}' for the voice check ...")
+        self.model = whisper.load_model(cfg["qa_model"], device=self.device, download_root=str(models))
+        self.threshold = float(cfg["qa_threshold"])
+
+    def check(self, clip: Path, said: str) -> tuple[float, str]:
+        """Best of up to 3 read-backs. Whisper itself is unreliable on short Hinglish clips: the same good clip
+        can come back whole, with its first half missing, or as one word repeated (found on
+        facebook_1111097811524462). A good clip passes at least one read-back; a garbled one fails them all."""
+        import numpy as np
+        import whisper
+        audio = whisper.load_audio(str(clip))
+        best = (-1.0, "")
+        for lead in QA_LEAD_SECONDS:
+            x = np.concatenate([np.zeros(int(whisper.audio.SAMPLE_RATE * lead), dtype=audio.dtype), audio])
+            heard = self.model.transcribe(x, language="hi", fp16=self.device == "cuda")["text"].strip()
+            score = similarity(said, heard)
+            if score > best[0]:
+                best = (score, heard)
+            if best[0] >= self.threshold:
+                break
+        return best
+
+
+# --------------------------------------------------------------------------- main
+def make_voiceover(scenes: list[dict], audio_dir: Path, timing_file: Path, cfg: dict,
+                   only: set[str] | None = None, qa_file: Path | None = None) -> dict:
+    """Make one clip per scene and write the timing file. Returns {scene id: seconds}."""
+    provider = cfg["provider"]
+    only = only or set()
     if provider == "none":
         timing_file.write_text(json.dumps({"audio": False, "scenes": {}}, indent=2), encoding="utf-8")
         print("Voice: none. Scenes use the default lengths.")
-        return
+        return {}
+    if provider not in ("jugnu", "edge", "elevenlabs"):
+        sys.exit(f"Unknown voice.provider '{provider}' in config.yaml (jugnu | edge | elevenlabs | none).")
 
     audio_dir.mkdir(parents=True, exist_ok=True)
     timing: dict[str, float] = {}
     if only and timing_file.exists():
         timing = json.loads(timing_file.read_text(encoding="utf-8")).get("scenes", {})
+    qa_report: dict = {}
+    if qa_file and only and qa_file.exists():
+        qa_report = json.loads(qa_file.read_text(encoding="utf-8"))
     jugnu = JugnuVoice(cfg) if provider == "jugnu" else None
+    qa = WhisperQA(cfg) if (provider == "jugnu" and cfg["qa"]) else None
+    retries = int(cfg["qa_retries"]) if qa else 0
+
+    def speak(text: str, out: Path, prov: str) -> None:
+        if prov == "edge":
+            asyncio.run(edge_tts(text, out, cfg))
+        elif prov == "jugnu":
+            jugnu.speak(text, out)
+        else:
+            elevenlabs_tts(text, out, cfg)
+
     for s in scenes:
         if only and s["id"] not in only:
             continue
         out = audio_dir / f"{s['id']}.mp3"
         print(f"  [{provider}] {s['id']}")
-        if provider == "edge":
-            asyncio.run(edge_tts(s["tts"], out, cfg))
-        elif provider == "jugnu":
-            jugnu.speak(s["tts"], out)
-        elif provider == "elevenlabs":
-            elevenlabs_tts(s["tts"], out, cfg)
-        else:
-            sys.exit(f"Unknown voice.provider '{provider}' in config.yaml (jugnu | edge | elevenlabs | none).")
+        speak(s["tts"], out, provider)
+        if qa:
+            best_score, heard = qa.check(out, s["tts"])
+            best = out.with_name(f"{s['id']}.best.mp3")
+            out.replace(best)
+            tries = 1
+            while best_score < qa.threshold and tries <= retries:
+                print(f"    voice check {best_score:.2f} < {qa.threshold:.2f}; take {tries + 1} ...")
+                speak(s["tts"], out, provider)
+                score, h = qa.check(out, s["tts"])
+                tries += 1
+                if score > best_score:
+                    best_score, heard = score, h
+                    out.replace(best)
+                else:
+                    out.unlink()
+            best.replace(out)
+            entry = {"score": best_score, "takes": tries, "heard": heard, "said": s["tts"], "passed": best_score >= qa.threshold}
+            if not entry["passed"] and cfg["qa_fallback"] == "edge":
+                asyncio.run(edge_tts(s["tts"], out, cfg))
+                entry["fallback"] = "edge"
+            qa_report[s["id"]] = entry
+            print(f"    voice check {best_score:.2f} ({tries} take{'s' if tries > 1 else ''})"
+                  + ("" if entry["passed"] else "  << still below threshold; listen to this one"))
         timing[s["id"]] = round(max(cfg["min_seconds"], duration(out) + cfg["pad_seconds"]), 2)
 
     timing_file.write_text(json.dumps({"audio": True, "provider": provider, "scenes": timing}, indent=2), encoding="utf-8")
+    if qa_file and qa_report:
+        qa_file.write_text(json.dumps(qa_report, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"Voice done: {len(timing)} clips, {sum(timing.values()):.1f}s total.")
+    return timing
+
+
+def main() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except AttributeError:
+            pass
+    cfg = load_cfg()
+    args = sys.argv[1:]
+    if args and args[0] == "--job":
+        if len(args) < 2:
+            sys.exit("Usage: python voice.py --job <job folder> [scene ids]")
+        job = Path(args[1]).resolve()
+        scenes = json.loads((job / "voiceover.json").read_text(encoding="utf-8"))["scenes"]
+        make_voiceover(scenes, job / "audio", job / "timing.json", cfg, set(args[2:]), job / "voice_qa.json")
+        return
+    # hand-built reels: same paths as before (the QA check runs too when voice.qa is true)
+    name = args[0] if args else ""
+    suffix = f"_{name}" if name else ""
+    scenes = json.loads((VIDEO / f"voiceover{suffix}.json").read_text(encoding="utf-8"))["scenes"]
+    make_voiceover(scenes, AUDIO_DIR / name if name else AUDIO_DIR, VIDEO / "src" / f"timing{suffix}.json",
+                   cfg, set(args[1:]))
 
 
 if __name__ == "__main__":

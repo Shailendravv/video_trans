@@ -4,7 +4,39 @@ Paste a video link (Instagram reel, Facebook reel, YouTube) and get a **Hinglish
 
 The pipeline downloads the video, pulls out the audio, and transcribes it with Whisper. If the transcript comes out in Devanagari, it also makes a copy in Roman script, so the text reads as Hinglish ("aaj hum ek nayi video bana rahe hain") rather than Hindi script.
 
+It can also go all the way: paste a link **or type a topic**, and it makes a finished **PehlaClick promo reel** (1080×1920) in your brand and your cloned voice. See [Make a video automatically](#make-a-video-automatically-link-or-topic).
+
 > Only process videos you made or have the rights to.
+
+---
+
+## Make a video automatically (link or topic)
+
+1. One time: run `setup.bat`, then create a file **`.env`** in the project folder (copy `.env.example`) and add your Groq key: `GROQ_API_KEY=...`. Without a key, the local model writes the scene plan instead (slower).
+2. Double-click **`run.bat`** and paste a link to a reel you own, **or** type a topic such as `AI chatbot for restaurants`. You can also use **`make_topic_video.bat`**.
+3. Wait. The finished video is `output\<job>\video_pehlaclick.mp4`, with the post text in `post_caption.txt`.
+
+What happens, step by step (each step is skipped if its result is already there):
+
+| Step | What it does | Model |
+| --- | --- | --- |
+| source | link: download + transcribe; topic: saved as `brief.txt` | Whisper medium (local) |
+| script | writes a Hinglish ad script (`ad_script_v6.txt`) | Groq `qwen/qwen3.8-27b`, local model as fallback |
+| plan | turns the script into scenes, screen text and voice lines (`video_plan.json`), then checks them | Groq `qwen/qwen3.8-27b`, local model as fallback |
+| voice | speaks every line in your voice; Whisper listens back and redoes garbled takes | Jugnu + Whisper small (local) |
+| render | draws the reel with the PehlaClick templates | Remotion |
+| caption | writes `post_caption.txt` | — |
+
+Useful options (add them after `run.bat`, or use `python autopilot.py ...`):
+
+- `--review`: pause after the plan so you can edit `video_plan.json` before the voice is made (or set `video.review: true`).
+- `--from voice` (or `script`, `plan`, `render`, `caption`): redo that step and everything after it, for example `run.bat output\topic_ai_chatbot_for_restaurants_20261128-1600 --from render`.
+- `--no-render`: stop after the voice.
+- Put several links or topics in `links.txt` (one per line) and press Enter without typing anything to make them all.
+
+Groq's free plan allows 1,000 requests and 200,000 tokens a day for this model. One video uses about 8–12k tokens (script + plan), so roughly 15–20 videos a day. The pipeline counts usage in `logs\groq_usage.json` and switches to the local model before the limit is reached (`groq.daily_token_budget` in `config.yaml`).
+
+A voice line still scores low after the retries? The log names it. Listen to it, and if it sounds wrong, run `python voice.py --job output\<job> <scene id>` and then `run.bat output\<job> --from render`.
 
 ---
 
@@ -32,14 +64,14 @@ When it finishes it prints `=== Setup complete ===`.
 
 ### 2. Transcribe one video
 
-1. Double-click **`run.bat`**.
+1. Double-click **`transcribe.bat`** (`run.bat` now makes the full video; see above).
 2. Paste the link and press **Enter**.
 3. When it finishes, open the `output\` folder.
 
 ### 3. Transcribe many videos
 
 1. Open **`links.txt`** and put one link on each line. Lines starting with `#` are ignored.
-2. Double-click **`run.bat`** and press **Enter** without typing a link.
+2. Double-click **`transcribe.bat`** and press **Enter** without typing a link.
 
 Videos that already have a transcript are **skipped**, so you can run the same list again safely.
 
@@ -78,7 +110,7 @@ llama.cpp model and the prompt in `prompts/ad_script/`.
 ### Prompt versioning
 
 ```text
-promptsd_script├── v1.txt          the prompt; {{TRANSCRIPT}} marks where the transcript goes
+prompts\ad_script├── v1.txt          the prompt; {{TRANSCRIPT}} marks where the transcript goes
 ├── v2.txt          (next version, when you make one)
 └── CHANGELOG.md    what changed in each version and why
 ```
@@ -184,7 +216,7 @@ company_marketting\
 ├── run.bat            everyday entry point
 ├── pipeline.py        pipeline logic (download, transcribe, orchestration)
 ├── scriptgen.py       ad script stage: prompt versions + llama-server lifecycle
-├── prompts\           versioned LLM prompts (promptsd_script1.txt ...)
+├── prompts\           versioned LLM prompts (prompts\ad_script\v1.txt ...)
 ├── run_scripts.bat    generate ad scripts for existing transcripts
 ├── config.yaml        your settings
 ├── requirements.txt   Python packages

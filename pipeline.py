@@ -385,6 +385,20 @@ def process_link(url: str, cfg: dict, out_root: Path, transcriber: Transcriber) 
     return "done", folder
 
 
+def prompt_variables(cfg: dict, prompt: scriptgen.Prompt) -> dict:
+    """Values for a prompt's {{NAME}} placeholders other than {{TRANSCRIPT}} (v5+ uses these)."""
+    video = cfg.get("video") or {}
+    if video.get("reuse_source_facts", True):
+        facts = ("the raw content is the client's own material: keep its real facts and numbers (losses, hours, "
+                 "litres, counts, steps) and change only the wording, so the ad is similar, not the same.")
+    else:
+        facts = ("the raw content is someone else's reel: keep the topic and story idea but change the wording, "
+                 "examples, names and numbers.")
+    known = {"HANDLE": video.get("handle", "@pehlaclick"), "CTA_KEYWORD": video.get("cta_keyword", "DHINDORA"),
+             "FACTS_RULE": facts}
+    return {k: v for k, v in known.items() if k in prompt.variables}
+
+
 def run_scripts(folders: list[Path], cfg: dict, force: bool = False) -> list[Path]:
     """Generate ad scripts for these folders. Returns the folders that failed."""
     sc = cfg["script"]
@@ -396,7 +410,8 @@ def run_scripts(folders: list[Path], cfg: dict, force: bool = False) -> list[Pat
         for i, folder in enumerate(folders, 1):
             log.info("[%d/%d] %s", i, len(folders), folder.name)
             try:
-                summary[scriptgen.generate_script(folder, prompt, server, sc["source"], force)] += 1
+                summary[scriptgen.generate_script(folder, prompt, server, sc["source"], force,
+                                                  prompt_variables(cfg, prompt))] += 1
             except Exception as e:
                 summary["failed"] += 1
                 failures.append(folder)

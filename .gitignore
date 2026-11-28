@@ -57,3 +57,5 @@ video/public/audio/
 
 my_brand
 voices
+# --- Dynamic video job audio (copied in for a render, removed after) ---
+video/public/jobs/

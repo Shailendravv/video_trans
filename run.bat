@@ -14,6 +14,7 @@ if not errorlevel 1 (
     ".venv\Scripts\python.exe" -m pip install -U -q yt-dlp
 )
 
-".venv\Scripts\python.exe" pipeline.py %*
+rem Link or topic -> finished PehlaClick video (see docs\PLAN.md, Stage 4)
+".venv\Scripts\python.exe" autopilot.py %*
 echo.
 pause
