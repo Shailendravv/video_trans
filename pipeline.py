@@ -1,7 +1,9 @@
 """Link-to-Transcript Pipeline.
 
 Paste a video link (or fill links.txt) -> download, extract audio, transcribe to
-Hinglish with Whisper, transliterate Devanagari to Roman, write SRT + metadata.
+Hinglish with Whisper, transliterate Devanagari to Roman, write SRT + metadata,
+then turn the transcript into an ad script with a local llama.cpp model and a
+versioned prompt (see scriptgen.py and prompts/).
 
 Every path derives from this file's location, so the folder can move anywhere.
 Only process videos you made or have rights to.
@@ -20,12 +22,17 @@ from pathlib import Path
 
 import yaml
 
+import scriptgen
+
 BASE = Path(__file__).resolve().parent
 CONFIG_PATH = BASE / "config.yaml"
 LOG_PATH = BASE / "logs" / "pipeline.log"
+LLAMA_LOG_PATH = BASE / "logs" / "llama-server.log"
+PROMPTS_DIR = BASE / "prompts"
 
 DEFAULTS = {
-    "whisper_model": "small",
+    "whisper_model": "medium",
+    "whisper_device": "auto",
     "language": "hi",
     "hinglish_prompt": "Yeh baat Hinglish mein ho rahi hai, Hindi aur English words mix hain.",
     "outputs": ["txt", "roman", "srt", "metadata"],
@@ -35,6 +42,25 @@ DEFAULTS = {
     "update_ytdlp_on_run": True,
     "output_dir": "output",
     "models_dir": "models",
+    "script": {
+        "enabled": True,
+        "prompt": "ad_script",
+        "prompt_version": "latest",
+        "source": "transcript.txt",
+    },
+    "llm": {
+        "server_exe": "D:/llama.cpp/llama-server.exe",
+        "model": "D:/models/Huihui-NeoHorse-1-4B-abliterated-Q4_K.gguf",
+        "port": 8090,
+        "gpu_layers": 99,
+        "context": 16384,
+        "kv_cache_type": "q8_0",
+        "flash_attn": True,
+        "max_tokens": 13000,
+        "temperature": 0.7,
+        "startup_timeout": 180,
+        "request_timeout": 1800,
+    },
 }
 
 log = logging.getLogger("pipeline")
@@ -59,10 +85,14 @@ def setup_logging() -> None:
 
 
 def load_config() -> dict:
-    cfg = dict(DEFAULTS)
+    cfg = {k: (dict(v) if isinstance(v, dict) else v) for k, v in DEFAULTS.items()}
     if CONFIG_PATH.is_file():
         with CONFIG_PATH.open(encoding="utf-8") as f:
-            cfg.update(yaml.safe_load(f) or {})
+            for k, v in (yaml.safe_load(f) or {}).items():
+                if isinstance(cfg.get(k), dict) and isinstance(v, dict):
+                    cfg[k].update(v)
+                else:
+                    cfg[k] = v
     return cfg
 
 
@@ -165,15 +195,63 @@ def ensure_model(name: str, models_dir: Path) -> Path:
     return target
 
 
+def resolve_device(setting: str) -> str:
+    import torch
+
+    setting = str(setting or "auto").lower()
+    if setting == "cpu":
+        return "cpu"
+    if torch.cuda.is_available():
+        return "cuda"
+    if setting == "cuda":
+        raise RuntimeError("whisper_device is 'cuda' but PyTorch can't see a CUDA GPU. "
+                           "Install the CUDA build of torch (see README) or set whisper_device: auto.")
+    return "cpu"
+
+
+# State inside the worker process (see Transcriber).
+_worker_model = None
+
+
+def _worker_transcribe(name: str, models_dir: str, device: str, audio: str, opts: dict) -> dict:
+    global _worker_model
+    import whisper
+
+    if _worker_model is None:
+        model = whisper.load_model(name, device="cpu", download_root=models_dir)
+        if device == "cuda":
+            # fp16 weights halve VRAM (medium: ~3 GB -> ~1.5 GB) so it fits a 4 GB card.
+            # LayerNorm stays fp32 because Whisper's LayerNorm computes in float32.
+            from torch import nn
+
+            model.half()
+            for m in model.modules():
+                if isinstance(m, nn.LayerNorm):
+                    m.float()
+        _worker_model = model.to(device)
+    result = _worker_model.transcribe(audio, fp16=(device == "cuda"), **opts)
+    vram = 0
+    if device == "cuda":
+        import torch
+
+        vram = torch.cuda.max_memory_allocated() / 2**20
+    return {"text": result["text"], "segments": result.get("segments") or [], "vram_mb": vram}
+
+
 class Transcriber:
     """Starts the Whisper model only when a video actually needs transcribing,
-    reuses it for the rest of the run, and shuts it down (frees RAM/VRAM) when the
-    run ends, even on errors or Ctrl+C. Use it as a context manager."""
+    reuses it for the rest of the run, and shuts it down when the run ends, even on
+    errors or Ctrl+C. Use it as a context manager.
+
+    The model runs in a separate worker process. When the worker exits, the OS
+    frees all of its memory, including the CUDA context that PyTorch keeps even
+    after empty_cache(), so the GPU is completely free for llama-server."""
 
     def __init__(self, cfg: dict, models_dir: Path):
         self.cfg = cfg
         self.models_dir = models_dir
-        self.model = None
+        self.pool = None
+        self.device = None
 
     def __enter__(self) -> "Transcriber":
         return self
@@ -182,41 +260,39 @@ class Transcriber:
         self.close()
 
     def close(self) -> None:
-        if self.model is None:
+        if self.pool is None:
             return
-        import gc
-
-        import torch
-
-        self.model = None
-        gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-        log.info("Whisper model shut down (memory released).")
+        self.pool.shutdown(wait=True, cancel_futures=True)
+        self.pool = None
+        log.info("Whisper model shut down (worker exited, %s memory released).",
+                 "GPU" if self.device == "cuda" else "RAM")
 
     def transcribe(self, audio: Path) -> dict:
-        import torch
-        import whisper
+        import multiprocessing
+        from concurrent.futures import ProcessPoolExecutor
 
-        if self.model is None:
-            name = self.cfg["whisper_model"]
+        name = self.cfg["whisper_model"]
+        if self.pool is None:
             ensure_model(name, self.models_dir)
-            log.info("Loading Whisper model '%s' from %s ...", name, self.models_dir)
-            self.model = whisper.load_model(name, download_root=str(self.models_dir))
-            log.info("Whisper model started.")
+            self.device = resolve_device(self.cfg.get("whisper_device", "auto"))
+            log.info("Starting Whisper '%s' on %s ...", name, self.device.upper())
+            self.pool = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn"))
         lang = str(self.cfg.get("language") or "auto").lower()
-        prompt = self.cfg.get("hinglish_prompt") or None
-        return self.model.transcribe(
-            str(audio),
-            language=None if lang == "auto" else lang,
-            initial_prompt=prompt,
-            fp16=torch.cuda.is_available(),
-        )
+        opts = {
+            "language": None if lang == "auto" else lang,
+            "initial_prompt": self.cfg.get("hinglish_prompt") or None,
+        }
+        result = self.pool.submit(
+            _worker_transcribe, name, str(self.models_dir), self.device, str(audio), opts
+        ).result()
+        if self.device == "cuda":
+            log.info("  Whisper peak GPU memory: %.0f MB", result["vram_mb"])
+        return result
 
 
 # --------------------------------------------------------------------------- pipeline
-def process_link(url: str, cfg: dict, out_root: Path, transcriber: Transcriber) -> str:
-    """Returns 'done' or 'skipped'. Raises on failure."""
+def process_link(url: str, cfg: dict, out_root: Path, transcriber: Transcriber) -> tuple[str, Path]:
+    """Returns ('done' | 'skipped', folder). Raises on failure."""
     import yt_dlp
 
     outputs = set(cfg.get("outputs") or [])
@@ -232,7 +308,7 @@ def process_link(url: str, cfg: dict, out_root: Path, transcriber: Transcriber) 
     transcript_path = folder / "transcript.txt"
     if transcript_path.is_file():
         log.info("  Skipped: already transcribed -> %s", folder)
-        return "skipped"
+        return "skipped", folder
     folder.mkdir(parents=True, exist_ok=True)
     log.info("  Folder: %s", folder)
 
@@ -263,6 +339,7 @@ def process_link(url: str, cfg: dict, out_root: Path, transcriber: Transcriber) 
             "platform": platform,
             "id": info.get("id"),
             "whisper_model": cfg["whisper_model"],
+            "whisper_device": cfg.get("whisper_device", "auto"),
             "language": cfg.get("language"),
             "processed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         }
@@ -280,7 +357,7 @@ def process_link(url: str, cfg: dict, out_root: Path, transcriber: Transcriber) 
     )
 
     # 4. Transcribe
-    log.info("  Transcribing (this can take a while on CPU)...")
+    log.info("  Transcribing...")
     result = transcriber.transcribe(audio)
     text = result["text"].strip()
     segments = result.get("segments") or []
@@ -305,7 +382,29 @@ def process_link(url: str, cfg: dict, out_root: Path, transcriber: Transcriber) 
         video.unlink(missing_ok=True)
 
     log.info("  Done: %s", transcript_path)
-    return "done"
+    return "done", folder
+
+
+def run_scripts(folders: list[Path], cfg: dict, force: bool = False) -> list[Path]:
+    """Generate ad scripts for these folders. Returns the folders that failed."""
+    sc = cfg["script"]
+    prompt = scriptgen.load_prompt(PROMPTS_DIR, sc["prompt"], sc.get("prompt_version", "latest"))
+    log.info("=== Script stage: %d folder(s), prompt %s/%s ===", len(folders), prompt.name, prompt.version)
+    summary = {"done": 0, "skipped": 0, "failed": 0}
+    failures = []
+    with scriptgen.LlamaServer(cfg["llm"], LLAMA_LOG_PATH) as server:
+        for i, folder in enumerate(folders, 1):
+            log.info("[%d/%d] %s", i, len(folders), folder.name)
+            try:
+                summary[scriptgen.generate_script(folder, prompt, server, sc["source"], force)] += 1
+            except Exception as e:
+                summary["failed"] += 1
+                failures.append(folder)
+                log.error("  FAILED: %s", e)
+                log.debug("traceback", exc_info=True)
+    log.info("=== Script summary: %d done, %d skipped, %d failed ===",
+             summary["done"], summary["skipped"], summary["failed"])
+    return failures
 
 
 def main() -> int:
@@ -316,6 +415,13 @@ def main() -> int:
     parser.add_argument("--links-file", help="Read links from this file instead of links.txt")
     parser.add_argument("--download-model", action="store_true",
                         help="Only make sure the configured Whisper model is in the models folder, then exit")
+    parser.add_argument("--scripts-only", action="store_true",
+                        help="Skip downloading; generate ad scripts for every transcript already in output/")
+    parser.add_argument("--prompt-version", help="Prompt version to use, e.g. v2 (default: config, usually latest)")
+    parser.add_argument("--force-script", action="store_true",
+                        help="Regenerate the ad script even if one exists for this prompt version")
+    parser.add_argument("--no-script", action="store_true", help="Transcribe only, skip the ad script stage")
+    parser.add_argument("--list-prompts", action="store_true", help="Show available prompt versions, then exit")
     args = parser.parse_args()
 
     setup_logging()
@@ -324,7 +430,27 @@ def main() -> int:
         cfg["whisper_model"] = args.model
     if args.language:
         cfg["language"] = args.language
+    if args.prompt_version:
+        cfg["script"]["prompt_version"] = args.prompt_version
+    if args.no_script:
+        cfg["script"]["enabled"] = False
     models_dir = resolve_dir(cfg["models_dir"])
+    out_root = resolve_dir(cfg["output_dir"])
+
+    if args.list_prompts:
+        name = cfg["script"]["prompt"]
+        active = scriptgen.load_prompt(PROMPTS_DIR, name, cfg["script"].get("prompt_version", "latest"))
+        for v in scriptgen.list_versions(PROMPTS_DIR, name):
+            log.info("%s/%s%s", name, v, "   <- active" if v == active.version else "")
+        return 0
+
+    if args.scripts_only:
+        source = cfg["script"]["source"]
+        folders = sorted(p.parent for p in out_root.glob(f"*/{source}"))
+        if not folders:
+            log.info("No %s files found in %s.", source, out_root)
+            return 0
+        return 1 if run_scripts(folders, cfg, args.force_script) else 0
 
     if args.download_model:
         path = ensure_model(cfg["whisper_model"], models_dir)
@@ -335,18 +461,20 @@ def main() -> int:
     if not links:
         return 0
 
-    out_root = resolve_dir(cfg["output_dir"])
     out_root.mkdir(parents=True, exist_ok=True)
     log.info("=== Run started: %d link(s), model=%s, language=%s ===",
              len(links), cfg["whisper_model"], cfg.get("language"))
 
     summary = {"done": 0, "skipped": 0, "failed": 0}
     failures = []
+    ready_folders: list[Path] = []
     with Transcriber(cfg, models_dir) as transcriber:
         for i, url in enumerate(links, 1):
             log.info("[%d/%d] %s", i, len(links), url)
             try:
-                summary[process_link(url, cfg, out_root, transcriber)] += 1
+                status, folder = process_link(url, cfg, out_root, transcriber)
+                summary[status] += 1
+                ready_folders.append(folder)
             except Exception as e:  # keep going with the next link
                 summary["failed"] += 1
                 failures.append(url)
@@ -357,7 +485,12 @@ def main() -> int:
              summary["done"], summary["skipped"], summary["failed"])
     for url in failures:
         log.info("  failed: %s", url)
-    return 1 if summary["failed"] else 0
+
+    # Whisper is shut down by now, so the LLM gets the memory to itself.
+    script_failures = []
+    if cfg["script"].get("enabled", True) and ready_folders:
+        script_failures = run_scripts(ready_folders, cfg, args.force_script)
+    return 1 if summary["failed"] or script_failures else 0
 
 
 if __name__ == "__main__":

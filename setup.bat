@@ -26,6 +26,13 @@ echo Upgrading pip...
 echo Installing packages (PyTorch is large, this can take several minutes)...
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt || goto :fail
 
+where nvidia-smi >nul 2>&1
+if not errorlevel 1 (
+    echo NVIDIA GPU found. Installing the CUDA build of PyTorch so Whisper runs on the GPU...
+    ".venv\Scripts\python.exe" -m pip install --upgrade --force-reinstall --no-deps torch --index-url https://download.pytorch.org/whl/cu130 || goto :fail
+)
+".venv\Scripts\python.exe" -c "import torch; print('PyTorch', torch.__version__, '- GPU:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'none, using CPU')"
+
 echo.
 where ffmpeg >nul 2>&1
 if errorlevel 1 (

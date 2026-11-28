@@ -57,8 +57,45 @@ output\
     ├── subtitles.srt           timed subtitles
     ├── transcript_roman.txt    Roman copy (only if Devanagari appeared)
     ├── subtitles_roman.srt     Roman subtitles (only if Devanagari appeared)
-    └── metadata.json           title, uploader, duration, URL, dates
+    ├── metadata.json           title, uploader, duration, URL, dates
+    ├── ad_script_v1.txt        ad script written by the local LLM from the transcript
+    └── ad_script_v1.json       which prompt version/hash, model, tokens and time made it
 ```
+
+---
+
+## Ad script stage (local LLM)
+
+After transcription, the pipeline turns each `transcript.txt` into a full ad script
+(concept, voiceover, scene breakdown, music, CTAs, captions) using a local
+llama.cpp model and the prompt in `prompts/ad_script/`.
+
+- Whisper is unloaded first, then `llama-server` is started (GPU), used for every
+  video in the run, and shut down at the end. Its log is `logs\llama-server.log`.
+- If a `llama-server` is already running on the configured port, it is reused and left running.
+- Videos skipped by transcription still get a script if they don't have one yet.
+
+### Prompt versioning
+
+```text
+promptsd_script├── v1.txt          the prompt; {{TRANSCRIPT}} marks where the transcript goes
+├── v2.txt          (next version, when you make one)
+└── CHANGELOG.md    what changed in each version and why
+```
+
+To change the prompt: copy the newest file to the next number, edit the copy, add a
+line to `CHANGELOG.md`, and run `run_scripts.bat`. The newest version is used
+automatically and writes its own `ad_script_v2.txt` next to `v1`, so you can compare.
+Don't edit a version that has already been used; if you do, the pipeline sees the
+changed hash, warns, and regenerates.
+
+| Command | What it does |
+|---|---|
+| `run_scripts.bat` | Make scripts for every transcript in `output\` that lacks one for the active prompt version |
+| `pipeline.py --scripts-only --prompt-version v1` | Use a specific version |
+| `pipeline.py --scripts-only --force-script` | Regenerate even if the file exists |
+| `pipeline.py --no-script <link>` | Transcribe only |
+| `pipeline.py --list-prompts` | Show versions and which one is active |
 
 A log of every run is saved in `logs\pipeline.log`. At the end of each run you'll see a summary like `2 done, 1 skipped, 0 failed`. A failed link doesn't stop the others.
 
@@ -70,7 +107,8 @@ Open `config.yaml` in any text editor. You don't need to change any code.
 
 | Setting | What it does | Default |
 |---|---|---|
-| `whisper_model` | `tiny`, `base`, `small`, `medium` or `large`. Bigger models are more accurate but slower and use more space. | `small` |
+| `whisper_model` | `tiny`, `base`, `small`, `medium` or `large`. Bigger models are more accurate but slower and use more space. | `medium` |
+| `whisper_device` | `auto` (GPU if PyTorch sees one), `cuda` or `cpu` | `auto` |
 | `language` | `hi` (Hindi/Hinglish), `en` or `auto` | `hi` |
 | `hinglish_prompt` | A sample sentence that nudges Whisper to write Roman Hinglish | Hinglish sentence |
 | `outputs` | Which files to create: `txt`, `roman`, `srt`, `metadata` | all |
@@ -80,6 +118,8 @@ Open `config.yaml` in any text editor. You don't need to change any code.
 | `update_ytdlp_on_run` | Update the downloader before each run. Keep this on, because Instagram and Facebook changes break old versions. | `true` |
 | `output_dir` | Where results go (a folder inside the project or a full path) | `output` |
 | `models_dir` | Where Whisper models are stored | `models` |
+| `script.*` | Ad script stage: `enabled`, `prompt`, `prompt_version` (`latest` or `v1`...), `source` | on, `ad_script`, `latest` |
+| `llm.*` | llama.cpp: `server_exe`, `model` (.gguf), `port`, `gpu_layers`, `context`, `max_tokens`, `temperature` | `D:\llama.cpp`, port 8090 |
 
 If you change `whisper_model`, the new model downloads into `models\` automatically on the next run.
 
@@ -107,12 +147,18 @@ From the project folder:
 | Downloader | **[yt-dlp](https://github.com/yt-dlp/yt-dlp)** | Downloads videos from Instagram, Facebook, YouTube and more |
 | Media processing | **[FFmpeg](https://ffmpeg.org/)** | Merges video and audio, and converts audio to 16 kHz mono WAV |
 | Speech-to-text | **[OpenAI Whisper](https://github.com/openai/whisper)** (`openai-whisper`) | Runs on your machine. No API key and no uploads |
-| ML runtime | **PyTorch** (CPU) | Runs the Whisper model |
+| ML runtime | **PyTorch** (CUDA build if an NVIDIA GPU is found, else CPU) | Runs the Whisper model |
+| LLM | **[llama.cpp](https://github.com/ggml-org/llama.cpp)** `llama-server` | Writes the ad script from the transcript |
 | Transliteration | **[indic-transliteration](https://github.com/indic-transliteration/indic_transliteration_py)** | Converts Devanagari to Roman (ITRANS scheme) |
 | Config | **PyYAML** | Reads `config.yaml` |
 | Launchers | **Windows batch files** | `setup.bat` and `run.bat` for double-click use |
 
 Transcription runs entirely on your own computer. The only network traffic is downloading the videos, the packages and the model.
+
+**GPU use (4 GB card).** Whisper `medium` runs on CUDA with fp16 weights (about 1.7 GB peak).
+It runs in its own worker process, and when transcription ends that process exits, so the GPU is
+completely free (including PyTorch's CUDA context) before `llama-server` starts. Only one model
+is on the GPU at a time. The LLM uses a q8_0 KV cache and flash attention so a 16k context fits.
 
 **The model only runs when it's needed.** Nothing keeps running in the background. The Whisper model starts only when a video actually needs transcribing, so it never starts if every link is skipped or fails. It's reused for the rest of the run, then shut down to free its memory as soon as the last video is finished, even after an error or Ctrl+C. The log shows `Whisper model started.` and `Whisper model shut down (memory released).`
 
@@ -125,6 +171,7 @@ link ─► yt-dlp probe (platform + ID) ─► skip if already done
      ─► Whisper (language=hi + Hinglish prompt) ─► transcript.txt + subtitles.srt
      ─► Devanagari found? ─► transcript_roman.txt + subtitles_roman.srt
      ─► clean up video/audio according to config
+     ─► (Whisper unloaded) llama-server + prompts/ad_script/vN.txt ─► ad_script_vN.txt
 ```
 
 ---
@@ -135,7 +182,10 @@ link ─► yt-dlp probe (platform + ID) ─► skip if already done
 company_marketting\
 ├── setup.bat          one-time setup
 ├── run.bat            everyday entry point
-├── pipeline.py        all pipeline logic
+├── pipeline.py        pipeline logic (download, transcribe, orchestration)
+├── scriptgen.py       ad script stage: prompt versions + llama-server lifecycle
+├── prompts\           versioned LLM prompts (promptsd_script1.txt ...)
+├── run_scripts.bat    generate ad scripts for existing transcripts
 ├── config.yaml        your settings
 ├── requirements.txt   Python packages
 ├── links.txt          batch list of links
@@ -159,5 +209,6 @@ Every path comes from the project's own location, so you can move or rename the 
 | Instagram says login required or the video is unavailable | Set `cookies_from_browser: chrome` (or `edge`/`firefox`) in `config.yaml`, and stay logged in to Instagram in that browser. |
 | A download fails that used to work | Make sure `update_ytdlp_on_run: true`. Platforms change often. |
 | The transcript is in Hindi script | Use `transcript_roman.txt`. ITRANS spelling is readable but not perfect (`namaste dostoM`). |
-| Transcription is slow | It runs on the CPU. Try `whisper_model: base` or `tiny` for speed, or `medium` for accuracy. |
+| Transcription is slow | Check the log says `Starting Whisper 'medium' on CUDA`. If it says CPU, re-run `setup.bat` to get the CUDA build of PyTorch. |
+| `Output hit the token limit` | Raise `llm.max_tokens` and `llm.context` in `config.yaml`. |
 | You need to re-transcribe a video | Delete its folder in `output\` (or just `transcript.txt`), then run again. |

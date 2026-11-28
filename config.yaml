@@ -1,6 +1,7 @@
 # Link-to-Transcript Pipeline settings. Edit freely; no code changes needed.
 
-whisper_model: small        # tiny | base | small | medium | large
+whisper_model: medium       # tiny | base | small | medium | large
+whisper_device: auto        # auto (GPU if available) | cuda | cpu
 language: hi                # hi | en | auto
 hinglish_prompt: "Yeh baat Hinglish mein ho rahi hai, Hindi aur English words mix hain."
 outputs: [txt, roman, srt, metadata]
@@ -10,3 +11,23 @@ cookies_from_browser: none  # none | chrome | edge | firefox (for Instagram logi
 update_ytdlp_on_run: true
 output_dir: output          # relative to project folder, or an absolute path
 models_dir: models          # where Whisper models are downloaded (relative or absolute)
+
+# --- Ad script stage (runs after transcription; Whisper is unloaded first) ---
+script:
+  enabled: true             # false = transcribe only
+  prompt: ad_script         # folder inside prompts/
+  prompt_version: latest    # latest | v1 | v2 ... (output file: ad_script_<version>.txt)
+  source: transcript.txt    # which transcript file to feed the model
+
+llm:                        # local llama.cpp server, started and stopped by the pipeline
+  server_exe: D:/llama.cpp/llama-server.exe
+  model: D:/models/Huihui-NeoHorse-1-4B-abliterated-Q4_K.gguf
+  port: 8090                # if a llama-server is already on this port, it is reused
+  gpu_layers: 99            # 0 = CPU only
+  context: 16384            # prompt + thinking + answer must fit in this
+  kv_cache_type: q8_0       # q8_0 halves context memory (f16 = llama.cpp default)
+  flash_attn: true
+  max_tokens: 13000         # includes the model's hidden thinking
+  temperature: 0.7
+  startup_timeout: 180      # seconds
+  request_timeout: 1800     # seconds per script

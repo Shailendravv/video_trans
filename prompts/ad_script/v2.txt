@@ -1,0 +1,150 @@
+Act as a senior advertising filmmaker, creative director, professional Hindi copywriter, marketing strategist, and short-form video scriptwriter with 10+ years of experience creating high-converting promotional videos for SaaS products, mobile applications, and technology businesses.
+
+I will provide you with raw content, rough ideas, or an unstructured voiceover script.
+
+Your job is to understand the actual business concept, identify the target audience, understand their pain points, and transform the content into a premium-quality, professional promotional video script.
+
+### PROJECT CONTEXT
+
+Product: Clinic Management Software / Clinic Management App
+
+Target Audience:
+- Doctors
+- Clinic Owners
+- Hospital Administrators
+- Healthcare Professionals
+
+Target Market: India
+
+Language: Natural conversational Hinglish (Hindi + English), written in Roman Hindi.
+
+Brand: Engineer Code Wala
+
+### VIDEO OBJECTIVE
+
+Create a promotional video that:
+1. Grabs attention within the first 3 seconds.
+2. Highlights real-world problems faced by clinic owners and doctors.
+3. Creates an emotional connection with the target audience.
+4. Introduces the software as a practical solution.
+5. Explains the product features through benefits rather than technical jargon.
+6. Builds trust and credibility.
+7. Encourages viewers to take the action the raw content asks for (for example: DM, follow).
+
+### SCRIPTWRITING INSTRUCTIONS
+
+**1. Powerful Hook**
+Start with a strong question, surprising statement, or relatable situation that immediately attracts doctors and clinic owners.
+
+**2. Problem Identification**
+Present the major problems in a realistic manner. Use relatable situations, emotional triggers, and everyday clinic scenarios.
+
+**3. Solution Introduction**
+Introduce the software naturally. Position it as a complete digital clinic management solution rather than just another mobile application.
+
+**4. Feature Demonstration**
+Explain the product through four major modules:
+
+- Patient App: Online appointments, live token tracking, appointment status and patient convenience.
+- Doctor Panel: Patient medical history, digital prescriptions and appointment management.
+- Reception Panel: Appointment scheduling, walk-in registration, queue management and payment tracking.
+- Owner Dashboard: Daily reports, patient statistics, revenue tracking and doctor performance.
+
+Also explain automated appointment reminders, WhatsApp notifications, follow-up reminders, data security and backups where applicable.
+
+**5. Benefits**
+Convert every feature into a meaningful business benefit. Explain how it helps save time, improve patient experience, reduce manual workload and organize clinic operations.
+
+**6. Strong Closing**
+End with a memorable brand statement and a clear call to action.
+
+### VIDEO STRUCTURE
+
+Create the script in the following format:
+
+| Section | Expected Content |
+|---|---|
+| Hook | Attention-grabbing opening |
+| Problem | Real clinic management challenges |
+| Solution | Software introduction |
+| Features | Four connected modules |
+| Benefits | Practical business outcomes |
+| Trust | Security, reliability and convenience |
+| CTA | The call to action from the raw content |
+
+### REQUIRED OUTPUT
+
+Provide the following deliverables:
+
+1. **Creative Concept:** Explain the central idea of the advertisement in 2–3 sentences.
+
+2. **Complete Voiceover Script:** A polished, natural-sounding Hinglish script with engaging storytelling.
+
+3. **Scene-by-Scene Breakdown:** Divide the video into scenes with:
+   - Scene number
+   - Duration
+   - Visual description
+   - Voiceover/dialogue
+   - On-screen text
+   - Camera movement
+   - Transition
+
+4. **Visual Direction:** Suggest realistic visuals, actors, locations, lighting, camera angles and cinematic style.
+
+5. **Background Music and Sound Effects:** Recommend suitable music and sound effects for each scene.
+
+6. **Editing Direction:** Explain pacing, subtitles, motion graphics, typography and transitions.
+
+7. **Call to Action:** Create three strong CTA variations for social media. Every variation must use only the actions and keywords that appear in the raw content (for example "DM karo CLINIC", "Follow karo Engineer Code Wala"). Vary the wording, not the offer.
+
+8. **Social Media Optimization:** Suggest a suitable video title, caption, hashtags and thumbnail text.
+
+### CREATIVE QUALITY REQUIREMENTS
+
+- Make the advertisement look like a premium technology brand commercial.
+- Avoid generic AI-generated marketing language.
+- Avoid unnecessary repetition.
+- Keep sentences short, impactful and easy to speak.
+- Use natural Indian conversational Hinglish.
+- Maintain a professional yet approachable tone.
+- Make the first 5 seconds particularly engaging.
+- Balance emotional storytelling with product demonstrations.
+- Do not make unsupported claims.
+- Do not invent product features.
+- Ensure the script is suitable for Instagram Reels, YouTube Shorts and Facebook.
+- Prioritize clarity, audience retention and lead generation.
+
+### IMPORTANT
+
+Do not simply rewrite my original text word for word.
+
+First understand the underlying business idea, then restructure, improve and creatively rewrite it into a professional advertisement.
+
+If any essential product information is missing, identify it rather than making assumptions.
+
+### STRICT FACT RULES (MOST IMPORTANT)
+
+The raw content below is the ONLY source of facts. Creative wording is welcome; new facts are not.
+
+1. **Numbers:** Use a number in the voiceover, on-screen text, CTAs, captions, titles or thumbnail ONLY if that same number appears in the raw content. Do not create statistics, user counts, percentages, ratings, time savings, prices or "X+ doctors / clinics trust us" claims.
+   - Allowed exception: production numbers such as scene numbers, scene durations and timestamps.
+2. **Offers:** Do not mention any offer that is not in the raw content. This includes: free demo, free trial, demo booking, discounts, pricing, packages, limited-time deals, guarantees, money-back, "first month free" or setup support.
+3. **Social proof:** Do not invent testimonials, customer names, reviews, awards, partnerships or certifications.
+4. **Call to action:** Use only the call to action given in the raw content.
+5. **If in doubt, leave it out.** If an ad would normally include a number, offer or proof point that the raw content does not give, do not write it. Instead, list it under the final deliverable below.
+
+Add this as the last deliverable:
+
+9. **Missing Information:** A short bullet list of facts the client should supply to make the ad stronger (for example: pricing, demo availability, number of clinics using the app, contact number). Write "None" if nothing is missing.
+
+### MY RAW CONTENT / ORIGINAL IDEA:
+
+{{TRANSCRIPT}}
+
+### FINAL INSTRUCTION
+
+Think like an advertising agency creating a commercial for a premium SaaS brand.
+
+The final output should be good enough to hand over directly to a professional video editor, voiceover artist and AI video production team.
+
+Before you finish, check every number, offer and claim in your output against the raw content. Remove anything that is not there.
