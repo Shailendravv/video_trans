@@ -1,0 +1,18 @@
+{
+  "audio": true,
+  "provider": "jugnu",
+  "scenes": {
+    "hook": 6.05,
+    "phone": 9.25,
+    "waiting": 10.15,
+    "register": 9.25,
+    "system": 8.32,
+    "patient": 9.17,
+    "doctor": 6.88,
+    "reception": 8.61,
+    "reminders": 6.67,
+    "owner": 5.97,
+    "security": 5.15,
+    "cta": 7.64
+  }
+}

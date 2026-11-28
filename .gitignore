@@ -48,3 +48,12 @@ docs/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# --- Node / Remotion video project ---
+node_modules/
+video/node_modules
+video/out/
+video/public/audio/
+
+my_brand
+voices

@@ -1,0 +1,77 @@
+{
+  "_help": "Clinic app reel in PehlaClick branding. Same rules as voiceover.json. Then run make_clinic_pehla_video.bat.",
+  "scenes": [
+    {
+      "id": "hook",
+      "badge": "Ep 02",
+      "seconds": 5.7,
+      "tts": "Doctor साहब, एक सवाल: आपका clinic आज भी diary और WhatsApp से चल रहा है?"
+    },
+    {
+      "id": "phone",
+      "badge": "Problem 1/3",
+      "seconds": 8.0,
+      "tts": "Problem एक: line हमेशा busy. Receptionist एक call पे, और बाकी तीन calls miss. Patient किसी और clinic पहुँच गया।"
+    },
+    {
+      "id": "waiting",
+      "badge": "Problem 2/3",
+      "seconds": 8.6,
+      "tts": "Problem दो: patient साढ़े दस बजे पहुँचा, और बुलाया गया सवा बारह बजे। एक सौ पाँच minute बैठा रहा, अब अगली बार नहीं आएगा।"
+    },
+    {
+      "id": "register",
+      "badge": "Problem 3/3",
+      "seconds": 7.7,
+      "tts": "Problem तीन: files और diary. पुराना x-ray मिल नहीं रहा, history याद नहीं। Review की date निकल गई, और patient लौटा ही नहीं।"
+    },
+    {
+      "id": "system",
+      "badge": "Ep 02",
+      "seconds": 8.0,
+      "tts": "Solution: पहला क्लिक का clinic app. एक app, चार panel: Patient, Doctor, Reception और Owner, सब एक ही data पे।"
+    },
+    {
+      "id": "patient",
+      "badge": "Solution 1/6",
+      "seconds": 7.0,
+      "tts": "Patient phone से slot चुने, और live queue देखे। Queue घर बैठे दिखती है, तो clinic में भीड़ नहीं।"
+    },
+    {
+      "id": "doctor",
+      "badge": "Solution 2/6",
+      "seconds": 6.5,
+      "tts": "Doctor के सामने patient की पूरी history, reports के साथ। Prescription एक tap में, सीधा patient के WhatsApp पे।"
+    },
+    {
+      "id": "reception",
+      "badge": "Solution 3/6",
+      "seconds": 7.0,
+      "tts": "Reception पे एक screen: पूरी queue, walk-in add कीजिए, payment वहीं लीजिए। Phone calls आधे से भी कम।"
+    },
+    {
+      "id": "reminders",
+      "badge": "Solution 4/6",
+      "seconds": 5.0,
+      "tts": "और reminders अपने आप जाते हैं: appointment से एक दिन पहले WhatsApp, और review की date पे भी।"
+    },
+    {
+      "id": "owner",
+      "badge": "Solution 5/6",
+      "seconds": 6.0,
+      "tts": "Owner को रोज़ शाम की report: कितने patients आए, कितना collection हुआ, और किस doctor पे कितना load."
+    },
+    {
+      "id": "security",
+      "badge": "Solution 6/6",
+      "seconds": 6.0,
+      "tts": "Data encrypted, हर branch का अलग, और रोज़ backup. आपका data, सिर्फ़ आपका।"
+    },
+    {
+      "id": "cta",
+      "badge": "Ep 02",
+      "seconds": 6.0,
+      "tts": "अपने clinic के लिए ऐसा app बनवाना है? DM कीजिए CLINIC, और follow कीजिए पहला क्लिक।"
+    }
+  ]
+}

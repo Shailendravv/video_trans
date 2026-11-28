@@ -1,0 +1,17 @@
+{
+  "_help": "One entry per scene, in order. 'tts' is what the voice reads: Hindi words in Devanagari, English words in English, which gives the most natural Hinglish. 'seconds' is used when there is no voice audio. After editing, run make_video.bat.",
+  "scenes": [
+    {"id": "hook",      "badge": "EP 02",        "seconds": 5.7, "tts": "Doctors और clinic owners! आपका clinic अभी भी register और phone पे चल रहा है?"},
+    {"id": "phone",     "badge": "PROBLEM 1/3",  "seconds": 8.0, "tts": "Problem नंबर एक, phone. दिन भर phone बजता है। Receptionist busy, call miss, और patient दूसरे clinic चला गया।"},
+    {"id": "waiting",   "badge": "PROBLEM 2/3",  "seconds": 8.6, "tts": "Problem नंबर दो, waiting room. Patient नौ बजे आया, number ग्यारह बजे आया। दो घंटे इंतज़ार, और गुस्सा आपके clinic पे।"},
+    {"id": "register",  "badge": "PROBLEM 3/3",  "seconds": 7.7, "tts": "Problem नंबर तीन, पर्ची और register. पिछली report खो गई, history याद नहीं। Follow-up भूल गए, patient वापस नहीं आया।"},
+    {"id": "system",    "badge": "EP 02",        "seconds": 8.0, "tts": "Solution: आपके clinic का अपना app. एक system, चार हिस्से: Patient, Doctor, Reception और Owner."},
+    {"id": "patient",   "badge": "SOLUTION 1/6", "seconds": 7.0, "tts": "Patient app से slot book करता है, और live token number देखता है। घर से तब निकलता है, जब उसका number पास हो।"},
+    {"id": "doctor",    "badge": "SOLUTION 2/6", "seconds": 6.5, "tts": "Doctor के phone पे patient की पूरी history. एक tap में digital prescription, सीधा patient के phone पे।"},
+    {"id": "reception", "badge": "SOLUTION 3/6", "seconds": 7.0, "tts": "Reception पे एक screen: आज की queue, walk-in patient add करो, payment लो। Phone calls अपने आप कम।"},
+    {"id": "reminders", "badge": "SOLUTION 4/6", "seconds": 5.0, "tts": "और reminders automatic. Appointment से पहले WhatsApp, और follow-up की date भी।"},
+    {"id": "owner",     "badge": "SOLUTION 5/6", "seconds": 6.0, "tts": "Owner को रोज़ की report: कितने patients आए, कितनी कमाई हुई, कौन सा doctor कितना busy."},
+    {"id": "security",  "badge": "SOLUTION 6/6", "seconds": 6.0, "tts": "Data encrypted, हर clinic का अलग, रोज़ backup के साथ। Patient का भरोसा safe."},
+    {"id": "cta",       "badge": "EP 02",        "seconds": 6.0, "tts": "आपके clinic के लिए ऐसा app चाहिए? DM करो CLINIC, और follow करो Engineer Code Wala."}
+  ]
+}

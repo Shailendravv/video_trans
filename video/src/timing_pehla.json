@@ -1,0 +1,17 @@
+{
+  "audio": true,
+  "provider": "jugnu",
+  "scenes": {
+    "hook": 6.46,
+    "quote": 7.71,
+    "deadline": 5.76,
+    "manual": 8.27,
+    "solution": 8.7,
+    "mobile": 8.42,
+    "web": 8.69,
+    "ai": 12.03,
+    "process": 8.96,
+    "who": 7.85,
+    "cta": 7.58
+  }
+}

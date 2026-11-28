@@ -2,3 +2,5 @@ yt-dlp
 openai-whisper
 indic-transliteration
 pyyaml
+edge-tts
+jugnu-tts @ git+https://github.com/AltSlate-Labs/jugnu-pocket-tts

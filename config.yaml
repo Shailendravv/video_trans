@@ -31,3 +31,15 @@ llm:                        # local llama.cpp server, started and stopped by the
   temperature: 0.7
   startup_timeout: 180      # seconds
   request_timeout: 1800     # seconds per script
+
+# --- Video voiceover (voice.py / make_video.bat) ---
+voice:
+  provider: jugnu           # jugnu (local, open) | edge (free, Microsoft) | elevenlabs (paid) | none
+  jugnu_model: lite         # lite (89M, fastest) | base (165M, better quality)
+  jugnu_speed: 1.15         # 1.0 = natural pace; higher = faster (pitch unchanged)
+  jugnu_reference: voices/my_voice.wav   # 5-15 s clean WAV of a voice you have consent to use
+  edge_voice: hi-IN-MadhurNeural   # male; hi-IN-SwaraNeural = female
+  edge_rate: "+25%"         # speaking speed
+  elevenlabs_voice_id: ""   # needed only for provider: elevenlabs (key goes in .env as ELEVENLABS_API_KEY)
+  elevenlabs_model: eleven_v4_turbo
+  pad_seconds: 0.4          # pause after each line

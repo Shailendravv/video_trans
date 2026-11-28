@@ -1,0 +1,16 @@
+{
+  "_help": "PehlaClick intro reel. 'tts' = what the voice reads: Hindi words in Devanagari, English words in English, numbers as words. 'seconds' = scene length when there is no voice. Then run make_pehla_video.bat.",
+  "scenes": [
+    {"id": "hook",     "badge": "PehlaClick",   "seconds": 5.5, "tts": "आपके पास एक ज़बरदस्त idea है? पर उसे app या website बनाएगा कौन?"},
+    {"id": "quote",    "badge": "Problem 1/3",  "seconds": 7.5, "tts": "Developer ढूंढो, तो quote देख के होश उड़ जाते हैं। और बातें ऐसी, कि कुछ समझ ही न आए।"},
+    {"id": "deadline", "badge": "Problem 2/3",  "seconds": 7.0, "tts": "काम शुरू हुआ, फिर deadline पे deadline। बस दो दिन और, सर।"},
+    {"id": "manual",   "badge": "Problem 3/3",  "seconds": 7.5, "tts": "और रोज़ का वही काम, Excel, WhatsApp, follow-up, सब हाथ से। Time गया, leads गईं।"},
+    {"id": "solution", "badge": "Solution",     "seconds": 8.0, "tts": "इसीलिए पहला क्लिक। हम आपके idea को बनाते हैं एक powerful digital product. Idea से launch तक, एक ही team."},
+    {"id": "mobile",   "badge": "Service 1/3",  "seconds": 7.0, "tts": "Mobile App: Android और iOS, design से लेकर Play Store तक। ऐसा app, जो लोग रोज़ खोलें।"},
+    {"id": "web",      "badge": "Service 2/3",  "seconds": 7.5, "tts": "Web और SaaS: fast website, admin panel, login और payments, और subscription वाला पूरा SaaS product."},
+    {"id": "ai",       "badge": "Service 3/3",  "seconds": 8.0, "tts": "AI Automation: नया lead आया, तो AI तुरंत reply करे, CRM update करे, और follow-up खुद set करे। जो काम हाथ से होता था, अब अपने आप।"},
+    {"id": "process",  "badge": "Process",      "seconds": 7.0, "tts": "तरीका सीधा है: पहले आपका idea समझते हैं, फिर design, फिर build, और फिर launch। सीधी बात, पक्का काम।"},
+    {"id": "who",      "badge": "PehlaClick",   "seconds": 6.5, "tts": "Startup हो, business हो, या नए entrepreneur, पहला click आपका, बाकी सफ़र हमारा।"},
+    {"id": "cta",      "badge": "PehlaClick",   "seconds": 6.5, "tts": "आपका idea, हमारी ज़िम्मेदारी। DM कीजिए DHINDORA, और follow कीजिए पहला क्लिक।"}
+  ]
+}

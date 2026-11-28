@@ -212,3 +212,32 @@ Every path comes from the project's own location, so you can move or rename the 
 | Transcription is slow | Check the log says `Starting Whisper 'medium' on CUDA`. If it says CPU, re-run `setup.bat` to get the CUDA build of PyTorch. |
 | `Output hit the token limit` | Raise `llm.max_tokens` and `llm.context` in `config.yaml`. |
 | You need to re-transcribe a video | Delete its folder in `output\` (or just `transcript.txt`), then run again. |
+
+---
+
+## Make the promo video (Remotion)
+
+`video/` holds a coded motion-graphics reel (1080×1920, dark/orange style): hook, 3 problems, "Ek System", 6 solution scenes, CTA.
+
+1. Edit the voice lines in **`video/voiceover.json`** (Hindi words in Devanagari, English words in English reads best).
+2. Double-click **`make_video.bat`**. It makes the voiceover, fits each scene to its line, and renders `video\out\clinic_ep02.mp4`.
+
+Voice settings are in the `voice:` section of `config.yaml`:
+
+| provider | Notes |
+|---|---|
+| `jugnu` (default) | Local open model, Jugnu Pocket TTS (Hindi/English/Hinglish), clones the voice in `voices/my_voice.wav` (5–15 s clean speech, a voice you have consent to use). One-time: accept the terms at huggingface.co/altslate/jugnu-pocket-tts and huggingface.co/kyutai/pocket-tts while logged in. Credit "Jugnu Pocket TTS, altslate labs" (CC BY 4.0). |
+| `edge` | Free Microsoft Hindi voices (`hi-IN-MadhurNeural`, `hi-IN-SwaraNeural`). Needs internet. Good for drafts; check Microsoft's terms before paid ad use. |
+| `elevenlabs` | Paid, most natural Hinglish. Put `ELEVENLABS_API_KEY=...` in `.env` and set `elevenlabs_voice_id`. |
+| `none` | No voice; uses the `seconds` per scene. Add your own recording in an editor. |
+
+To tweak visuals live: `cd video` then `npm run studio` (opens a preview in the browser). Scene code is in `video/src/scenes/`.
+
+### PehlaClick brand video
+
+`make_pehla_video.bat` makes the PehlaClick intro reel (`video\out\pehlaclick_intro.mp4`) in the brand kit style from `my_brand/` (teal + lime, Poppins + Mukta, drum logo, `@pehlaclick`). Edit the lines in `video/voiceover_pehla.json`; scenes are in `video/src/pehla/`. Write the brand name as "पहला क्लिक" in voice lines, which Jugnu pronounces more clearly.
+
+### Clinic video in PehlaClick branding
+
+`make_clinic_pehla_video.bat` renders the same clinic reel in PehlaClick style (`video\out\clinic_pehlaclick.mp4`), with lines from `video/voiceover_clinic_pehla.json`. Both clinic versions share the scenes in `video/src/scenes/`; colours, fonts, logo, handle and caps come from the theme in `video/src/theme.ts`.
+If one voice line comes out garbled, regenerate just that scene: `.venv\Scripts\python.exe voice.py clinic_pehla system` (scene ids from the JSON), then render again.
