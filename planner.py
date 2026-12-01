@@ -236,6 +236,66 @@ def phonetic(word: str) -> str:
     return re.sub(r"(.)\1+", r"\1", s)
 
 
+_CONS = re.compile(r"[क-हक़-य़]")
+_SIGNS = re.compile(r"[ऺ-ॏॕ-ॗॢॣ]")   # vowel signs, virama, nukta
+_VIRAMA, _NUKTA = "्", "़"
+_HINGLISH = [("~N", "n"), (".N", "n"), (".h", ""), ("A", "aa"), ("I", "ee"), ("U", "oo"), ("RRi", "ri"),
+             ("M", "n"), ("Sh", "sh"), ("Dh", "dh"), ("Th", "th"), ("T", "t"), ("D", "d"), ("N", "n"),
+             ("z", "z"), ("w", "v"), ("x", "ksh")]
+
+
+def _drop_schwa(word: str) -> str:
+    """Add a virama where Hindi speech drops the inherent 'a': word-final, and between two
+    vowel-bearing syllables (पहला -> पह्ला, क्लिक -> क्लिक्)."""
+    chars = list(word)
+    units = []   # (index of consonant end, has inherent a)
+    i = 0
+    while i < len(chars):
+        if _CONS.match(chars[i]):
+            j = i + 1
+            if j < len(chars) and chars[j] == _NUKTA:
+                j += 1
+            inherent = not (j < len(chars) and _SIGNS.match(chars[j]))
+            virama = j < len(chars) and chars[j] == _VIRAMA
+            units.append((j - 1, inherent, virama))
+            while j < len(chars) and _SIGNS.match(chars[j]):
+                j += 1
+            i = j
+        else:
+            units.append((i, False, False))   # independent vowel or other sign
+            i += 1
+    insert = []
+    for k, (end, inherent, _) in enumerate(units):
+        if not inherent:
+            continue
+        last = k == len(units) - 1
+        if last and k > 0:
+            insert.append(end)
+        elif not last and k > 0 and not units[k - 1][2] and not units[k + 1][1]:
+            insert.append(end)
+    for end in reversed(insert):
+        chars.insert(end + 1, _VIRAMA)
+    return "".join(chars)
+
+
+def roman_hinglish(text: str) -> str:
+    """Readable Roman Hinglish for Devanagari words; other words are left as they are."""
+    from indic_transliteration import sanscript
+    from indic_transliteration.sanscript import transliterate
+    out = []
+    for tok in text.split():
+        if not DEVANAGARI_RE.search(tok):
+            out.append(tok)
+            continue
+        s = transliterate(_drop_schwa(tok), sanscript.DEVANAGARI, sanscript.ITRANS)
+        for a, b in _HINGLISH:
+            s = s.replace(a, b)
+        s = s.lower()
+        s = re.sub(r"aa\b", "a", s)
+        out.append(s)
+    return " ".join(out)
+
+
 def _keys(word: str) -> set[str]:
     w = word.lower()
     key = phonetic(w)
@@ -369,7 +429,15 @@ def _check_value(value, spec: dict, path: str, rep: Report, allow_caps: set[str]
         if BRAND_SCREEN_RE.search(value):
             value = BRAND_SCREEN_RE.sub(BRAND_SCREEN, value)
             rep.fixes.append(f"{path}: brand written as {BRAND_SCREEN}")
-        if DEVANAGARI_RE.search(value):
+        if DEVANAGARI_RE.search(value) and lenient:
+            # Last resort: trim first (often drops the Devanagari tail), then transliterate what is left.
+            if len(plain(value)) > spec["max"] * LENGTH_TOLERANCE:
+                value = trim_words(value, spec["max"])
+            if DEVANAGARI_RE.search(value):
+                value = roman_hinglish(value)
+            rep.fixes.append(f"{path}: Devanagari changed to Roman Hinglish (last resort)")
+            rep.warnings.append(f"{path}: on-screen text was auto-romanized, check it: \"{value}\"")
+        elif DEVANAGARI_RE.search(value):
             rep.errors.append(f"{path}: on-screen text must use English letters (write the same Hindi words in Roman "
                               f"Hinglish), not Devanagari: \"{value}\"")
             return value
