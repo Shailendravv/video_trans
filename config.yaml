@@ -44,7 +44,7 @@ voice:
   elevenlabs_model: eleven_v4_turbo
   pad_seconds: 0.4          # pause after each line
   qa: true                  # Whisper reads each Jugnu clip back; a garbled take is regenerated
-  qa_model: small           # Whisper model for the check (models/small.pt)
+  qa_model: medium          # Whisper model for the check (models/medium.pt); small mishears good Hinglish clips
   qa_threshold: 0.70        # 0-1 match, best of 3 Whisper read-backs (good clips 0.76-0.96, a garbled one 0.64)
   qa_retries: 3             # extra takes per failing line; the best take is kept
   qa_fallback: none         # none | edge (Microsoft voice for a line that never passes)
@@ -61,6 +61,7 @@ video:
   handle: "@pehlaclick"
   services: "Mobile App · Web & SaaS · AI Automation"
   slogan: "Business ka dhindora, online!"
+  slogan_tts: "Business का ढिंढोरा, online!"   # how the voice line writes it (Hindi words in Devanagari)
   banned_terms: ["Engineer Code Wala", "engineercodewala"]   # old brand names a remake must not use
   output_name: video_pehlaclick.mp4
   keep_render_audio: false  # true = leave the job's clips in video/public/jobs/ after rendering

@@ -338,7 +338,7 @@ def test_wrong_script_items_found_and_converted():
     p["scenes"][2]["props"]["headline"] = "जवाब आया"
 
     class Fake:
-        def chat(self, messages, json_mode=True):
+        def chat(self, messages, json_mode=True, max_tokens=None):
             asked = json.loads(messages[1]["content"])
             answers = {
                 k: ("फ़ोन बजता रहता है" if k.startswith("V") else "Jawab aaya")
@@ -442,6 +442,40 @@ def test_groq_daily_limit_switches_backend(tmp_path, monkeypatch):
     except llm.RateLimited:
         pass
     assert "daily" in client.disabled_reason and not sleeps
+
+
+def test_groq_per_minute_limit_never_switches_groq_off(tmp_path, monkeypatch):
+    """facebook_1611488440734699: a per-minute 429 on the small script-conversion request disabled Groq for
+    the rest of the run, so every later repair went to the 4B local model."""
+    errs = [_FakeHTTPError(429, "Rate limit reached ... tokens per minute (TPM)", {"retry-after": "60"})
+            for _ in range(5)]
+    client, calls, sleeps = _groq(tmp_path, monkeypatch, errs)
+    try:
+        client.chat([{"role": "user", "content": "x"}])
+        assert False, "should raise"
+    except llm.RateLimited:
+        pass
+    assert client.disabled_reason == "" and client.available()[0]
+
+
+def test_groq_uses_try_again_time_from_the_message(tmp_path, monkeypatch):
+    err = _FakeHTTPError(429, "on tokens per minute (TPM): Limit 8000, Used 7000, Requested 2000. "
+                              "Please try again in 7.5s. Need more tokens?", {"retry-after": "60"})
+    client, calls, sleeps = _groq(tmp_path, monkeypatch, [err])
+    client.chat([{"role": "user", "content": "x"}])
+    assert sleeps == [8.5]
+
+
+def test_groq_request_bigger_than_minute_limit_fails_fast(tmp_path, monkeypatch):
+    err = _FakeHTTPError(429, "on tokens per minute (TPM): Limit 6000, Used 0, Requested 9500. "
+                              "Please try again in 35s.", {"retry-after": "35"})
+    client, calls, sleeps = _groq(tmp_path, monkeypatch, [err])
+    try:
+        client.chat([{"role": "user", "content": "x"}])
+        assert False, "should raise"
+    except llm.RateLimited as e:
+        assert "max_tokens" in str(e)
+    assert not sleeps and client.disabled_reason == ""
 
 
 def test_groq_paces_itself_with_minute_headers(tmp_path, monkeypatch):
@@ -579,3 +613,80 @@ def test_invented_offer_rejected():
         )[1].errors
         if "offer" in e
     ]
+
+
+def test_roman_hindi_in_tts_rejected_and_sent_to_conversion():
+    p = good()
+    p["scenes"][1]["tts"] = "आपका business ताकि आप upar काम कर सकें, har din."
+    assert any("English letters" in e and "upar" in e for e in errors_of(p))
+    assert ["scenes", 1, "tts"] in [path for path, _ in planner.wrong_script_items(p).values()]
+    plan, rep = planner.validate(p, CFG, lenient=True)
+    assert not any("upar" in e for e in rep.errors) and any("upar" in f for f in rep.fixes)
+    assert "ऊपर" in plan["scenes"][1]["tts"] and any("auto-converted" in w for w in rep.warnings)
+
+
+def test_stray_roman_hindi_word_fixed_in_code():
+    """facebook_1611488440734699: one "aur" left in a Devanagari line cost 3 repair rounds, switched to
+    the 4B model and still reached the voice."""
+    p = good()
+    p["scenes"][0]["tts"] = ("तीन सौ guards, पचास sites, दिन रात दो shifts। क्या आपका पूरा हिसाब सिर्फ "
+                             "WhatsApp aur register पे है?")
+    plan, rep = planner.validate(p, CFG)
+    assert not any("English letters" in e for e in rep.errors)
+    assert "WhatsApp और register" in plan["scenes"][0]["tts"]
+
+
+def test_mostly_roman_line_still_goes_to_the_model():
+    p = good()
+    p["scenes"][0]["tts"] = ("तीन सौ guards, पचास sites, din raat do shifts. Kya aapka pura hisaab sirf "
+                             "WhatsApp aur register pe hai?")
+    plan, rep = planner.validate(p, CFG)
+    assert any("English letters" in e for e in rep.errors)   # "pura", "pe" aren't in the word list
+    assert "aur" in plan["scenes"][0]["tts"]
+
+
+def test_conversion_accepts_a_word_the_model_left_in_english_letters():
+    p = good()
+    p["scenes"][1]["tts"] = "Phone bajta rehta hai aur koi uthata nahi"
+
+    class Fake:
+        def chat(self, messages, json_mode=True, max_tokens=None):
+            assert max_tokens and max_tokens < 4000   # small side request
+            return llm.ChatResult(json.dumps({"items": {"V0": "फ़ोन बजता रहता है aur कोई उठाता नहीं"}}), "f", "f")
+
+    assert planner.convert_scripts(Fake(), p) == 1
+    assert p["scenes"][1]["tts"] == "फ़ोन बजता रहता है और कोई उठाता नहीं"
+
+
+def test_broken_structure_scores_worse_than_small_fixes():
+    small = ["scenes[7].props.steps[2].title: 23 characters, max 18", "scenes[8].tts: the CTA line must say DM"]
+    broken = ["scenes: needs 7-12 scenes, got 2", "voice lines total 31 words; aim for 150-230"]
+    assert planner.plan_badness(broken) > planner.plan_badness(small)
+
+
+def test_repair_starts_from_the_closest_plan(tmp_path):
+    """A fallback model's 2-scene answer must not become the plan the next round repairs."""
+    near = good()
+    near["scenes"][0]["props"]["line1"] = "Yeh ek bahut lamba headline hai jo screen par fit nahi hoga kabhi bhi"
+    worse = good()
+    worse["scenes"] = worse["scenes"][:1] + worse["scenes"][-1:]
+    answers, asked = [near, worse, good()], []
+
+    class Fake:
+        backend, model = "fake", "fake"
+
+        def available(self, messages=None):
+            return True, ""
+
+        def chat(self, messages, json_mode=True, max_tokens=None):
+            asked.append(messages[-1]["content"])
+            return llm.ChatResult(json.dumps(answers.pop(0), ensure_ascii=False), "fake", "fake")
+
+    assert planner.make_plan(tmp_path, CFG, "", "", [Fake()], force=True) == "done"
+    third = asked[2]
+    assert "lamba headline" in third and json.dumps(near["scenes"][3], ensure_ascii=False)[:40] in third
+
+
+def test_brand_gives_slogan_in_devanagari_for_tts():
+    brand = planner.PlanPrompt(CFG).variables("Topic: x", "")["BRAND"]
+    assert planner.SLOGAN_TTS in brand

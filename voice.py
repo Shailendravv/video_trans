@@ -131,6 +131,88 @@ def split_sentences(text: str) -> list[str]:
     return out or [text.strip()]
 
 
+# Common Hindi words as they look in Roman Hinglish, with their Devanagari spelling. Jugnu reads Roman
+# text with English sounds: "Har mahine ek kaam apne haath se" came out as "हार महाइन एक कैम अपने हैत सी"
+# (facebook_1120975534091295). Everyday English words are left out (no "me", "to", "so", "par", "jab",
+# "tab", "hi", "the"); the few that are both, see AMBIGUOUS_ROMAN_HINDI.
+ROMAN_HINDI = {
+    "aap": "आप", "aapka": "आपका", "aapke": "आपके", "aapki": "आपकी", "aapko": "आपको",
+    "apna": "अपना", "apne": "अपने", "apni": "अपनी", "hum": "हम", "humara": "हमारा", "hamara": "हमारा",
+    "mera": "मेरा", "meri": "मेरी", "mere": "मेरे", "tera": "तेरा", "tumhara": "तुम्हारा",
+    "ka": "का", "ke": "के", "ki": "की", "ko": "को", "se": "से", "mein": "में", "hai": "है", "hain": "हैं",
+    "tha": "था", "thi": "थी", "hoga": "होगा", "hogi": "होगी", "hota": "होता", "hoti": "होती", "hote": "होते",
+    "ho": "हो", "hua": "हुआ", "hui": "हुई",
+    "aur": "और", "ya": "या", "lekin": "लेकिन", "toh": "तो", "bhi": "भी", "sirf": "सिर्फ", "bas": "बस",
+    "nahi": "नहीं", "nahin": "नहीं", "mat": "मत", "kya": "क्या", "kyun": "क्यों", "kyon": "क्यों",
+    "kaise": "कैसे", "kab": "कब", "kahan": "कहाँ", "kaun": "कौन", "kitna": "कितना", "kitne": "कितने",
+    "kitni": "कितनी",
+    "yeh": "यह", "ye": "ये", "woh": "वो", "wo": "वो", "yahan": "यहाँ", "wahan": "वहाँ", "abhi": "अभी",
+    "phir": "फिर", "sab": "सब", "kuch": "कुछ", "koi": "कोई", "bahut": "बहुत", "zyada": "ज़्यादा", "kam": "कम",
+    "ek": "एक", "do": "दो", "teen": "तीन", "char": "चार", "paanch": "पाँच",
+    "har": "हर", "din": "दिन", "raat": "रात", "roz": "रोज़", "mahine": "महीने", "mahina": "महीना",
+    "saal": "साल", "hafte": "हफ़्ते", "shaam": "शाम", "subah": "सुबह",
+    "kaam": "काम", "haath": "हाथ", "paisa": "पैसा", "paise": "पैसे", "log": "लोग", "logon": "लोगों",
+    "dukaan": "दुकान", "grahak": "ग्राहक", "maal": "माल", "faisla": "फ़ैसला", "hisaab": "हिसाब",
+    "karo": "करो", "karein": "करें", "kariye": "करिए", "kijiye": "कीजिए", "kijiyega": "कीजिएगा",
+    "karna": "करना", "karte": "करते", "karta": "करता", "karti": "करती", "kar": "कर", "dein": "दें",
+    "dena": "देना", "dijiye": "दीजिए", "lo": "लो", "lijiye": "लीजिए",
+    "chahiye": "चाहिए", "milega": "मिलेगा", "milegi": "मिलेगी", "milta": "मिलता", "milti": "मिलती",
+    "chalega": "चलेगा", "chalta": "चलता", "chalti": "चलती", "ruk": "रुक", "ruka": "रुका", "rukta": "रुकता",
+    "nikal": "निकल", "nikalo": "निकालो", "nikaal": "निकाल",
+    "upar": "ऊपर", "andar": "अंदर", "bahar": "बाहर", "saath": "साथ", "bina": "बिना", "liye": "लिए",
+    "wala": "वाला", "wale": "वाले", "wali": "वाली",
+}
+ROMAN_HINDI_WORDS = frozenset(ROMAN_HINDI)
+# Also English words ("Log in", "to-do list", "Do it"): Hindi only when a neighbouring word is Hindi
+# and the next word is not one that makes it English.
+AMBIGUOUS_ROMAN_HINDI = frozenset("do log mat char din hum ho lo bas".split())
+_ENGLISH_AFTER = frozenset("in out on off up it you your my not the this that list file files book".split())
+_WORD_RE = re.compile(r"[A-Za-z]+|[ऀ-ॣ०-ॿ]+")   # Latin or Devanagari words, not the danda
+_DEVANAGARI_RE = re.compile(r"[ऀ-ॿ]")
+
+
+def _hindi_neighbour(word: str) -> bool:
+    low = word.lower()
+    return bool(_DEVANAGARI_RE.search(word)) or (low in ROMAN_HINDI_WORDS and low not in AMBIGUOUS_ROMAN_HINDI)
+
+
+def _roman_hindi_matches(text: str) -> list[re.Match]:
+    words = list(_WORD_RE.finditer(text))
+    found = []
+    for i, m in enumerate(words):
+        w = m.group()
+        low = w.lower()
+        if low not in ROMAN_HINDI_WORDS or (len(w) > 1 and w.isupper()):
+            continue
+        if low in AMBIGUOUS_ROMAN_HINDI:
+            prev = words[i - 1].group() if i else ""
+            nxt = words[i + 1].group() if i + 1 < len(words) else ""
+            if nxt.lower() in _ENGLISH_AFTER or not (_hindi_neighbour(prev) or _hindi_neighbour(nxt)):
+                continue
+        found.append(m)
+    return found
+
+
+def roman_hindi_words(text: str) -> list[str]:
+    """Hindi words written in English letters in a voice line (the voice model mispronounces them).
+    ALL-CAPS words such as the DM keyword are left alone."""
+    return [m.group() for m in _roman_hindi_matches(text)]
+
+
+def devanagari_for_roman_hindi(text: str) -> tuple[str, list[str]]:
+    """Write the words roman_hindi_words() finds in Devanagari. Returns (new text, words changed).
+    Other Hindi words in English letters (not in ROMAN_HINDI) stay as they are."""
+    matches = _roman_hindi_matches(text)
+    if not matches:
+        return text, []
+    parts, last = [], 0
+    for m in matches:
+        parts += [text[last:m.start()], ROMAN_HINDI[m.group().lower()]]
+        last = m.end()
+    parts.append(text[last:])
+    return "".join(parts), [m.group() for m in matches]
+
+
 class JugnuVoice:
     """Loads the model and the cloned voice once, then speaks each line."""
 
@@ -320,9 +402,13 @@ def make_voiceover(
             continue
         out = audio_dir / f"{s['id']}.mp3"
         print(f"  [{provider}] {s['id']}")
-        speak(s["tts"], out, provider)
+        # Jugnu reads Hindi in English letters with English sounds, so speak those words in Devanagari.
+        text, roman = devanagari_for_roman_hindi(s["tts"])
+        if roman:
+            print(f"    Hindi in English letters spoken as Devanagari: {', '.join(roman)}")
+        speak(text, out, provider)
         if qa:
-            best_score, heard = qa.check(out, s["tts"])
+            best_score, heard = qa.check(out, text)
             best = out.with_name(f"{s['id']}.best.mp3")
             out.replace(best)
             tries = 1
@@ -330,8 +416,8 @@ def make_voiceover(
                 print(
                     f"    voice check {best_score:.2f} < {qa.threshold:.2f}; take {tries + 1} ..."
                 )
-                speak(s["tts"], out, provider)
-                score, h = qa.check(out, s["tts"])
+                speak(text, out, provider)
+                score, h = qa.check(out, text)
                 tries += 1
                 if score > best_score:
                     best_score, heard = score, h
@@ -343,20 +429,18 @@ def make_voiceover(
                 "score": best_score,
                 "takes": tries,
                 "heard": heard,
-                "said": s["tts"],
+                "said": text,
                 "passed": best_score >= qa.threshold,
             }
+            if roman:
+                entry["roman_hindi_converted"] = roman
             if not entry["passed"] and cfg["qa_fallback"] == "edge":
-                asyncio.run(edge_tts(s["tts"], out, cfg))
+                asyncio.run(edge_tts(text, out, cfg))
                 entry["fallback"] = "edge"
             qa_report[s["id"]] = entry
             print(
                 f"    voice check {best_score:.2f} ({tries} take{'s' if tries > 1 else ''})"
-                + (
-                    ""
-                    if entry["passed"]
-                    else "  << still below threshold; listen to this one"
-                )
+                + ("" if entry["passed"] else "  << still below threshold; listen to this one")
             )
         timing[s["id"]] = round(
             max(cfg["min_seconds"], duration(out) + cfg["pad_seconds"]), 2

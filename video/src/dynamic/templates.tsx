@@ -102,9 +102,9 @@ const Hook: T<HookProps> = ({d, p}) => {
   return (
     <Col justify="center" gap={60}>
       <div style={{display: 'flex', justifyContent: 'center'}}>
-        <div style={{width: 330, height: 330, borderRadius: '50%', background: `radial-gradient(circle, rgba(190,242,100,${0.35 * glow}) 0%, transparent 70%)`,
+        <div style={{width: 460, height: 460, borderRadius: '50%', background: `radial-gradient(circle, rgba(190,242,100,${0.35 * glow}) 0%, transparent 70%)`,
           display: 'flex', alignItems: 'center', justifyContent: 'center', transform: `scale(${bulb})`}}>
-          <Emoji e={p.emoji || '💡'} size={200} />
+          <Emoji e={p.emoji || '💡'} size={260} fit />
         </div>
       </div>
       <Words text={p.line1} size={fit(p.line1, 96, 22)} delay={8} align="center" />

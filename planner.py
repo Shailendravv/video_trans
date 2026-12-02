@@ -21,6 +21,7 @@ from pathlib import Path
 
 import llm
 import scriptgen
+from voice import devanagari_for_roman_hindi, roman_hindi_words
 
 ROOT = Path(__file__).resolve().parent
 PROMPTS_DIR = ROOT / "prompts"
@@ -32,6 +33,8 @@ log = logging.getLogger("pipeline")
 
 BRAND_TTS = "पहला क्लिक"
 BRAND_SCREEN = "PehlaClick"
+SLOGAN_TTS = "Business का ढिंढोरा, online!"
+MAX_STRAY_ROMAN = 3   # at most this many known Hindi words in English letters are fixed in code per voice line
 DEVANAGARI_RE = re.compile(r"[ऀ-ॿ]")
 DIGIT_RE = re.compile(r"[0-9]")
 BRAND_TTS_RE = re.compile(r"pehla\s*-?\s*click", re.IGNORECASE)
@@ -405,6 +408,15 @@ def trim_words(text: str, limit: int) -> str:
     return cut if cut.count("*") % 2 == 0 else plain(cut)
 
 
+def _stray_roman_words(tts: str, roman: list[str]) -> bool:
+    """True when a Devanagari voice line has only a few Hindi words left in English letters
+    ("... सिर्फ WhatsApp aur register पे है?"). Those are safe to convert word by word. A line written
+    mostly in Roman ("din raat do shifts. Kya aapka pura hisaab ...") also has Hindi words the word list
+    doesn't know ("pura"), so it goes to the model to convert the whole line instead."""
+    devanagari_words = sum(1 for w in tts.split() if DEVANAGARI_RE.search(w))
+    return len(roman) <= MAX_STRAY_ROMAN and devanagari_words >= 3 * len(roman)
+
+
 def _check_value(value, spec: dict, path: str, rep: Report, allow_caps: set[str], lenient: bool = False):
     """Validate one prop value against its spec. Returns the (possibly fixed) value."""
     t = spec["t"]
@@ -551,8 +563,20 @@ def validate(plan: dict, cfg: dict, source_text: str = "", lenient: bool = False
             if DIGIT_RE.search(tts):
                 tts = spell_digits(tts)
                 rep.fixes.append(f"{path}.tts: digits written as words")
+            if DEVANAGARI_RE.search(tts):
+                converted, changed = devanagari_for_roman_hindi(tts)
+                stray = bool(changed) and _stray_roman_words(tts, changed)
+                if changed and (stray or lenient):
+                    tts = converted
+                    rep.fixes.append(f"{path}.tts: Hindi in English letters written in Devanagari ({', '.join(changed)})")
+                    if not stray:   # last resort on a mostly-Roman line: other Hindi words may still be Roman
+                        rep.warnings.append(f"{path}.tts: Hindi in English letters was auto-converted, check it: \"{tts}\"")
             if not DEVANAGARI_RE.search(tts):
                 rep.errors.append(f"{path}.tts: write Hindi words in Devanagari (\"{tts}\")")
+            elif roman := roman_hindi_words(tts):
+                msg = (f"{path}.tts: write Hindi words in Devanagari, not English letters "
+                       f"({', '.join(roman)}); the voice reads them with English sounds: \"{tts}\"")
+                (rep.warnings if lenient else rep.errors).append(msg)
             first = tts.split()[0]
             if LATIN_WORD_RE.match(first) and first.upper() != keyword.upper():
                 rep.warnings.append(f"{path}.tts starts with an English word (\"{first}\"); the voice model may garble it")
@@ -667,7 +691,8 @@ class PlanPrompt:
         brand = (f"Brand: {BRAND_SCREEN} (spoken: {BRAND_TTS}), a software company that builds "
                  f"{video.get('services', 'Mobile App · Web & SaaS · AI Automation')} for startups, businesses and entrepreneurs. "
                  f"Instagram handle {video.get('handle', '@pehlaclick')}. Call to action: DM \"{video.get('cta_keyword', 'DHINDORA')}\". "
-                 f"Slogan: \"{video.get('slogan', 'Business ka dhindora, online!')}\".")
+                 f"Slogan: \"{video.get('slogan', 'Business ka dhindora, online!')}\" "
+                 f"(in tts write it \"{video.get('slogan_tts', SLOGAN_TTS)}\").")
         return {
             "TEMPLATES": templates_doc(),
             "BRAND": brand,
@@ -700,7 +725,7 @@ class PlanPrompt:
 
 # --------------------------------------------------------------------------- script conversion
 CONVERT_SYSTEM = """You convert short Hinglish texts between scripts and return JSON only: {"items": {"<key>": "<converted text>"}}, with exactly the keys you were given.
-- Keys starting with V (voice lines): Hindi words in Devanagari, English words in English letters, numbers as words, brand as पहला क्लिक. Pattern: "Ab har kaam ka hisaab ek app mein" -> "अब हर काम का हिसाब एक app में"
+- Keys starting with V (voice lines): Hindi words in Devanagari, English words in English letters, numbers as words, brand as पहला क्लिक, ALL-CAPS keywords unchanged. Hindi words already in English letters must become Devanagari too. Patterns: "Ab har kaam ka hisaab ek app mein" -> "अब हर काम का हिसाब एक app में"; "Phone pe sab clear. DM कीजिए XYZ" -> "Phone पे सब clear. DM कीजिए XYZ"
 - Keys starting with S (screen text): Roman Hinglish, English letters only, same length or shorter, keep *star* marks. Pattern: "हर काम का *हिसाब*" -> "Har kaam ka *hisaab*"
 Convert only the script; keep every word's meaning and the text's topic. Never copy the pattern examples. Do not add anything."""
 
@@ -723,7 +748,8 @@ def _set_path(obj, path: list, value) -> None:
 
 
 def wrong_script_items(raw: dict) -> dict:
-    """{key: (setter path, text)} for voice lines without Devanagari and screen text with Devanagari."""
+    """{key: (setter path, text)} for voice lines without Devanagari or with Hindi words in English letters,
+    and screen text with Devanagari."""
     items = {}
     scenes = raw.get("scenes") if isinstance(raw, dict) else None
     if not isinstance(scenes, list):
@@ -732,7 +758,7 @@ def wrong_script_items(raw: dict) -> dict:
         if not isinstance(s, dict):
             continue
         tts = s.get("tts")
-        if isinstance(tts, str) and tts.strip() and not DEVANAGARI_RE.search(tts):
+        if isinstance(tts, str) and tts.strip() and (not DEVANAGARI_RE.search(tts) or roman_hindi_words(tts)):
             items[f"V{len(items)}"] = (["scenes", i, "tts"], tts)
         if isinstance(s.get("props"), dict):
             for path, text in _screen_strings(s["props"], ["scenes", i, "props"]):
@@ -747,14 +773,20 @@ def convert_scripts(client, raw: dict) -> int:
     if not items:
         return 0
     user = json.dumps({k: text for k, (_, text) in items.items()}, ensure_ascii=False, indent=0)
-    res = client.chat([{"role": "system", "content": CONVERT_SYSTEM}, {"role": "user", "content": user}], json_mode=True)
+    # The answer is about as long as the question (Devanagari takes more tokens than Roman). A small limit
+    # keeps this side request from using up Groq's per-minute token allowance (Groq counts the limit).
+    max_tokens = min(4000, 300 + sum(len(text) for _, text in items.values()))
+    res = client.chat([{"role": "system", "content": CONVERT_SYSTEM}, {"role": "user", "content": user}],
+                      json_mode=True, max_tokens=max_tokens)
     out = llm.parse_json(res.text)
     out = out.get("items", out) if isinstance(out, dict) else {}
     fixed = 0
     for k, (path, _) in items.items():
         new = out.get(k)
         if isinstance(new, str) and new.strip():
-            ok = DEVANAGARI_RE.search(new) if k.startswith("V") else not DEVANAGARI_RE.search(new)
+            if k.startswith("V") and DEVANAGARI_RE.search(new):
+                new = devanagari_for_roman_hindi(new)[0]   # a word or two the model left in English letters
+            ok = (DEVANAGARI_RE.search(new) and not roman_hindi_words(new)) if k.startswith("V") else not DEVANAGARI_RE.search(new)
             if ok:
                 _set_path(raw, path, " ".join(new.split()))
                 fixed += 1
@@ -764,6 +796,15 @@ def convert_scripts(client, raw: dict) -> int:
 # --------------------------------------------------------------------------- generation
 def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+STRUCTURE_ERRORS = ("top level", "scenes:", "scenes[0]: the first", "scenes[last]:", "voice lines total")
+
+
+def plan_badness(errors: list[str]) -> int:
+    """How far a plan is from usable. A wrong scene count or voice length outweighs a few long titles,
+    so a 2-scene plan never beats an 11-scene plan that only needs small fixes."""
+    return sum(10 if e.startswith(STRUCTURE_ERRORS) else 1 for e in errors)
 
 
 def make_plan(folder: Path, cfg: dict, script: str, source_text: str, clients: list, force: bool = False) -> str:
@@ -782,7 +823,7 @@ def make_plan(folder: Path, cfg: dict, script: str, source_text: str, clients: l
     rounds = int(cfg.get("planner", {}).get("repair_rounds", 3))
     attempts: list[dict] = []
     previous_raw, previous_errors = None, None
-    best: tuple[int, dict, object] | None = None   # (error count, raw plan, result) of the closest attempt
+    best: tuple[int, dict, object, list] | None = None   # (badness, raw plan, result, errors) of the closest attempt
     started = time.monotonic()
     for client in clients:
         ok, why = client.available()
@@ -815,10 +856,12 @@ def make_plan(folder: Path, cfg: dict, script: str, source_text: str, clients: l
             try:
                 raw_plan = llm.parse_json(res.text)
             except (ValueError, json.JSONDecodeError) as e:
-                previous_raw = res.text[:12000]
-                previous_errors = [f"output is not valid JSON ({e}); return one JSON object only"]
-                entry["errors"] = previous_errors
+                entry["errors"] = [f"output is not valid JSON ({e}); return one JSON object only"]
                 attempts.append(entry)
+                if best is not None:   # repair the closest plan rather than the broken output
+                    previous_raw, previous_errors = json.dumps(best[1], ensure_ascii=False), best[3]
+                else:
+                    previous_raw, previous_errors = res.text[:12000], entry["errors"]
                 log.info("  Not valid JSON; asking for a repair.")
                 continue
             plan, rep = validate(raw_plan, cfg, source_text, script=script)
@@ -833,22 +876,26 @@ def make_plan(folder: Path, cfg: dict, script: str, source_text: str, clients: l
                     log.info("  Script conversion failed (%s); the model will repair instead.", e)
             entry.update(rep.as_dict())
             attempts.append(entry)
-            if best is None or len(rep.errors) < best[0]:
-                best = (len(rep.errors), raw_plan, res)
+            if best is None or plan_badness(rep.errors) < best[0]:
+                best = (plan_badness(rep.errors), raw_plan, res, rep.errors)
             if rep.ok:
                 _write(out, meta_path, plan, rep, res, pp, inputs_sha, attempts, started)
                 for w in rep.warnings:
                     log.info("  note: %s", w)
                 log.info("  Done: %s (%d scenes, %s, %d attempt(s))", out.name, len(plan["scenes"]), res.backend, len(attempts))
                 return "done"
-            previous_raw = json.dumps(raw_plan, ensure_ascii=False)
-            previous_errors = rep.errors
             log.info("  %d problem(s) in the plan (round %d): %s", len(rep.errors), rnd + 1, "; ".join(rep.errors[:3]))
+            # Repair from the closest plan so far: a repair that made it worse (a weaker fallback model
+            # returning 2 scenes for 11) must not be the starting point of the next round.
+            if plan_badness(rep.errors) > best[0]:
+                log.info("  That repair made the plan worse; the next round repairs the closest plan so far.")
+            previous_raw = json.dumps(best[1], ensure_ascii=False)
+            previous_errors = best[3]
 
     if best is not None:
         plan, rep = validate(best[1], cfg, source_text, lenient=True, script=script)
         if rep.ok:
-            log.warning("  Using the closest plan with over-long text trimmed (see warnings in %s).", META_FILE)
+            log.warning("  Using the closest plan with last-resort fixes (see fixes and warnings in %s).", META_FILE)
             attempts.append({"kind": "lenient", "fixes": rep.fixes, "warnings": rep.warnings})
             _write(out, meta_path, plan, rep, best[2], pp, inputs_sha, attempts, started)
             return "done"

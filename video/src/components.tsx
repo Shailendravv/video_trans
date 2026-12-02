@@ -1,5 +1,5 @@
 import React from 'react';
-import {AbsoluteFill, Img, interpolate, random, spring, staticFile, useCurrentFrame, useVideoConfig, Easing} from 'remotion';
+import {AbsoluteFill, continueRender, delayRender, Img, interpolate, random, spring, staticFile, useCurrentFrame, useVideoConfig, Easing} from 'remotion';
 import {C, CAPS, FONT, useTheme} from './theme';
 
 /* ---------- animation helpers ---------- */
@@ -30,9 +30,44 @@ export const Pop: React.FC<{
   return <div style={{opacity: Math.min(1, p * 1.4), transform: t, ...style}}>{children}</div>;
 };
 
-export const Emoji: React.FC<{e: string; size: number; style?: React.CSSProperties}> = ({e, size, style}) => (
-  <span style={{fontFamily: FONT.emoji, fontSize: size, lineHeight: 1, display: 'inline-block', ...style}}>{e}</span>
-);
+/* Share of the em box an emoji's visible glyph actually fills (largest side), cached per emoji. */
+const inkCache = new Map<string, number>();
+const measureInk = (e: string): number | null => {
+  const hit = inkCache.get(e);
+  if (hit) return hit;
+  const ctx = typeof document !== 'undefined' ? document.createElement('canvas').getContext('2d') : null;
+  if (!ctx) return null;
+  ctx.font = `100px ${FONT.emoji}`;
+  const m = ctx.measureText(e);
+  const ink = Math.max(m.actualBoundingBoxLeft + m.actualBoundingBoxRight, m.actualBoundingBoxAscent + m.actualBoundingBoxDescent) / 100;
+  if (!(ink > 0.2 && ink < 2)) return null; // font not ready or bogus metrics
+  inkCache.set(e, ink);
+  return ink;
+};
+
+/** Ink ratio for `e` once the emoji font has loaded; holds the render until then. */
+const useInk = (e: string, enabled: boolean) => {
+  const [ink, setInk] = React.useState<number | null>(() => (enabled ? inkCache.get(e) ?? null : null));
+  React.useEffect(() => {
+    if (!enabled || inkCache.has(e)) { if (enabled) setInk(inkCache.get(e)!); return; }
+    const handle = delayRender(`emoji ink ${e}`);
+    document.fonts.load(`100px ${FONT.emoji}`, e)
+      .catch(() => undefined)
+      .then(() => setInk(measureInk(e)))
+      .finally(() => continueRender(handle));
+  }, [e, enabled]);
+  return ink;
+};
+
+/**
+ * `size` is the font size. With `fit`, `size` is instead the box the visible glyph should fill,
+ * so narrow emojis (📱, 🧍) come out as big as wide ones (💡, 🚀).
+ */
+export const Emoji: React.FC<{e: string; size: number; fit?: boolean; style?: React.CSSProperties}> = ({e, size, fit = false, style}) => {
+  const ink = useInk(e, fit);
+  const fontSize = fit ? size / (ink ?? 0.9) : size;
+  return <span style={{fontFamily: FONT.emoji, fontSize, lineHeight: 1, display: 'inline-block', ...style}}>{e}</span>;
+};
 
 /** Fades the whole scene out over the last few frames. */
 export const SceneFade: React.FC<{d: number; children: React.ReactNode}> = ({d, children}) => {

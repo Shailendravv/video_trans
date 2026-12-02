@@ -38,6 +38,8 @@ GROQ_DEFAULTS = {
     "max_wait_seconds": 90,           # per-minute limits reset within 60 s; wait that out instead of switching models
 }
 
+TRY_AGAIN_RE = re.compile(r"try again in ((?:\d+(?:\.\d+)?(?:h|ms|m|s))+)", re.IGNORECASE)
+LIMIT_RE = re.compile(r"Limit (\d+), Used (\d+), Requested (\d+)")
 DURATION_RE = re.compile(r"(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m(?!s))?(?:(\d+(?:\.\d+)?)s)?(?:(\d+(?:\.\d+)?)ms)?$")
 
 
@@ -175,11 +177,11 @@ class GroqClient:
             body["reasoning_effort"] = str(self.cfg["reasoning_effort"])
         return body
 
-    def _wait_for_minute_window(self, messages: list[dict]) -> None:
+    def _wait_for_minute_window(self, messages: list[dict], max_tokens: int | None = None) -> None:
         """Groq also limits tokens per minute. If the last response said this call won't fit, wait for the reset."""
         if self._minute_left is None:
             return
-        need = estimate_tokens(messages) + min(int(self.cfg["max_tokens"]), 3000)
+        need = estimate_tokens(messages) + min(int(max_tokens or self.cfg["max_tokens"]), 3000)
         wait = self._minute_reset_at - time.monotonic()
         if self._minute_left < need and wait > 0:
             wait = min(wait + 1, float(self.cfg["max_wait_seconds"]))
@@ -191,7 +193,7 @@ class GroqClient:
         ok, why = self.available(messages)
         if not ok:
             raise BudgetExceeded(why)
-        self._wait_for_minute_window(messages)
+        self._wait_for_minute_window(messages, max_tokens)
         attempts = 0
         while True:
             attempts += 1
@@ -213,15 +215,26 @@ class GroqClient:
             except urllib.error.HTTPError as e:
                 detail = e.read().decode("utf-8", "replace")[:600]
                 if e.code == 429:
-                    wait = parse_reset(e.headers.get("retry-after")) or 60.0
+                    # The message says when to retry more precisely than the retry-after header:
+                    # "... (TPM): Limit 8000, Used 6200, Requested 2400. Please try again in 4.5s."
+                    m = TRY_AGAIN_RE.search(detail)
+                    wait = (parse_reset(m.group(1)) if m else None) or parse_reset(e.headers.get("retry-after")) or 60.0
                     daily = "per day" in detail.lower() or "(tpd)" in detail.lower() or "(rpd)" in detail.lower()
-                    if not daily and wait <= float(self.cfg["max_wait_seconds"]) and attempts <= 4:
-                        log.info("  Groq per-minute limit: waiting %.0fs ...", wait + 1)
+                    if daily:
+                        self.disabled_reason = "Groq daily limit reached"   # the rest of the run stays local
+                        raise RateLimited(self.disabled_reason)
+                    sizes = LIMIT_RE.search(detail)
+                    if sizes and int(sizes.group(3)) > int(sizes.group(1)):
+                        # waiting can never help; a smaller request (lower max_tokens) still can
+                        raise RateLimited(f"Groq per-minute limit is {sizes.group(1)} tokens but this request "
+                                          f"needs {sizes.group(3)} (lower groq.max_tokens in config.yaml)")
+                    if wait <= float(self.cfg["max_wait_seconds"]) and attempts <= 4:
+                        log.info("  Groq per-minute limit: waiting %.0fs ...%s", wait + 1,
+                                 f" ({sizes.group(0)})" if sizes and attempts == 1 else "")
                         time.sleep(wait + 1)
                         continue
-                    reason = "Groq daily limit reached" if daily else f"Groq rate limit (retry after {wait:.0f}s)"
-                    self.disabled_reason = reason
-                    raise RateLimited(reason)
+                    # a per-minute limit passes: don't switch Groq off for the rest of the run
+                    raise RateLimited(f"Groq rate limit (retry after {wait:.0f}s)")
                 if e.code == 400 and self._send_reasoning and "reasoning" in detail.lower():
                     log.info("  Groq model does not take reasoning_effort; retrying without it.")
                     self._send_reasoning = False
